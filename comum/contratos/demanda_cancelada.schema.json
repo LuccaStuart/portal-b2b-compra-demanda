@@ -46,14 +46,10 @@
       ],
       "properties": {
         "demandaId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "compradorId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "motivo": {
           "type": [

@@ -50,24 +50,16 @@
       ],
       "properties": {
         "demandaId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "ocorrenciaId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "compradorId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "produtoId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
+          "type": "string"
         },
         "unidade": {
           "enum": [
@@ -87,7 +79,7 @@
             "number",
             "null"
           ],
-          "exclusiveMinimum": 0
+          "minimum": 0
         },
         "destino": {
           "type": "object",
@@ -97,41 +89,12 @@
           ],
           "properties": {
             "cidade": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 255
+              "type": "string"
             },
             "uf": {
               "type": "string",
-              "enum": [
-                "AC",
-                "AL",
-                "AP",
-                "AM",
-                "BA",
-                "CE",
-                "DF",
-                "ES",
-                "GO",
-                "MA",
-                "MT",
-                "MS",
-                "MG",
-                "PA",
-                "PB",
-                "PR",
-                "PE",
-                "PI",
-                "RJ",
-                "RN",
-                "RS",
-                "RO",
-                "RR",
-                "SC",
-                "SP",
-                "SE",
-                "TO"
-              ]
+              "minLength": 2,
+              "maxLength": 2
             }
           }
         },

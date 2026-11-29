@@ -38,7 +38,8 @@ entre oferta e demanda.
 | API de demandas (criar, listar, consultar, cancelar) | Planejado |
 | Publicação de `demanda_criada` com outbox | Planejado |
 | Consumo de `produto_cadastrado` | Planejado |
-| Demanda recorrente (agendador + `demanda_recorrente_gerada`) | Planejado |
+| Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Lógica pronta e testada em memória; falta confirmar o tópico com Fornecimento e ligar ao Postgres |
+| Demanda recorrente (agendador + `demanda_recorrente_gerada`) | Lógica pronta e testada em memória (1ª ocorrência na criação, UUID por ocorrência, parada no cancelamento); falta ligar à API, ao Postgres e à outbox |
 | Idempotência, retry e DLT | Planejado |
 | Previsão, alertas, reposição, orçamento | Dependem de decisão (ver [seção 12](#12-decisões-em-aberto)) |
 
@@ -257,7 +258,7 @@ Testes unitários, sem Docker:
 ```bash
 cd services/demanda-service
 python -m venv .venv
-pip install -r requirements.txt pytest httpx
+pip install -r requirements.txt pytest httpx jsonschema
 pytest
 ```
 
