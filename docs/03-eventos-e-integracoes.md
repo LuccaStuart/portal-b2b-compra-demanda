@@ -35,17 +35,22 @@ Campos: `demandaId`, `compradorId`, `motivo` (opcional), `canceladoEm`, `cancela
 
 | Evento | Origem | Uso |
 |---|---|---|
-| `produto_cadastrado` | Fornecimento e Produtos | Preencher `produto_referencia` |
-| `produto_atualizado`, `produto_excluido` | Fornecimento e Produtos | Propostos, sem tópico ainda |
-| `estoque_atualizado` | Fornecimento | A confirmar se a Demanda deve consumir (reposição) |
+| `produto_cadastrado` | Fornecimento e Produtos | Preencher `produto_referencia` (contrato v2.6 revisado e aprovado) |
+| `produto_atualizado`, `produto_excluido` | Fornecimento e Produtos | Manter `produto_referencia` sincronizada e cancelar demandas de produto excluído (contrato v2.6 aprovado; aguardando criação dos tópicos pela Infraestrutura) |
 | `pedido_atualizado` | Pedidos | A confirmar, só se formos mostrar status de compra |
+
+### Decisões registradas sobre eventos de Fornecimento e Produtos (contrato v2.6)
+
+- **`estoque_atualizado`:** confirmado que o `demanda-service` **não consome** este evento na v1. A lista de consumidores do contrato v2.6 está correta ao não incluir a Demanda, pois a avaliação automática de reposição ficou fora do escopo da v1.
+- **`fornecimento_criado` e `fornecimento_atualizado`:** não são consumidos pela Demanda na v1 (o cruzamento entre oferta e demanda é responsabilidade do `mercado-service`).
+- **Campos ignorados nos eventos de produto:** em `produto_cadastrado`, `produto_atualizado` e `produto_excluido`, o `demanda-service` não utiliza `tipoTransporte`, `pesoUnitarioKg`, `cadastradoPor`, `atualizadoPor` nem `excluidoPor` na v1.
 
 ## O que pedir a cada grupo
 
 - **Mercado/Pedidos:** os campos acima servem? Precisam de `demanda_cancelada`? O `destino` precisa chegar no `pedido_criado` para a Logística.
-- **Fornecimento e Produtos:** tópicos `produto_atualizado`/`produto_excluido` vão existir? Demanda deve consumir `estoque_atualizado`?
+- **Fornecimento e Produtos:** revisão do contrato v2.6 respondida (campos de produto aprovados; confirmado que a Demanda não consome `estoque_atualizado`, `fornecimento_criado` nem `fornecimento_atualizado` na v1). Aguardando criação dos tópicos `produto_atualizado` e `produto_excluido` pela Infraestrutura.
 - **Autenticação:** HS256 ou RS256? Issuer e audience? Claim `tenant_id`?
-- **Infraestrutura:** porta, schema e usuário do banco; criação dos tópicos e de `demanda.dlt`; rotas no gateway.
+- **Infraestrutura:** porta, schema e usuário do banco; criação dos tópicos (incluindo `produto_atualizado`, `produto_excluido` e `demanda.dlt`); rotas no gateway.
 - **Banco de Dados:** quem escreve o DDL do schema `demanda`.
 - **UX/UI:** telas de cadastro, lista e alertas de demanda.
 - **Teste:** endpoints e payloads de exemplo.
