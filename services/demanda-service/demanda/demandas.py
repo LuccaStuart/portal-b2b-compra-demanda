@@ -1,0 +1,73 @@
+"""Operações de domínio sobre a demanda (a API REST vai chamar estas funções)."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from .armazenamento import ArmazenamentoMemoria
+from .dominio import Demanda, Status, Tipo
+from .eventos import (ATOR_SISTEMA, TOPICO_DEMANDA_CANCELADA, TOPICO_DEMANDA_CRIADA,
+                      demanda_cancelada, demanda_criada)
+from .recorrencia import gerar_ocorrencia
+
+
+class ErroDominio(Exception):
+    pass
+
+
+class DemandaInvalida(ErroDominio):
+    pass
+
+
+class ProdutoIndisponivel(ErroDominio):
+    """Produto excluído: não aceita novas demandas."""
+
+
+class DemandaNaoEncontrada(ErroDominio):
+    pass
+
+
+def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
+                      correlation_id: str) -> None:
+    """Grava a demanda e publica (via outbox) `demanda_criada`.
+
+    Se for recorrente, a 1ª ocorrência sai na mesma transação, logo depois de
+    `demanda_criada`; as duas usam a chave `demandaId`, então o Mercado as recebe nessa ordem.
+    """
+    with arm.transacao():
+        if d.demanda_id in arm.demandas:
+            raise DemandaInvalida(f"demanda {d.demanda_id} já existe")
+        if not arm.produto_disponivel(d.produto_id):
+            raise ProdutoIndisponivel(d.produto_id)
+        if d.tipo is Tipo.RECORRENTE and d.frequencia is None:
+            raise DemandaInvalida("demanda recorrente exige frequencia")
+        if d.tipo is Tipo.UNICA and d.frequencia is not None:
+            raise DemandaInvalida("demanda única não pode ter frequencia")
+        arm.demandas[d.demanda_id] = d
+        arm.adicionar_outbox(TOPICO_DEMANDA_CRIADA, d.demanda_id,
+                             demanda_criada(d, agora, correlation_id))
+        if d.tipo is Tipo.RECORRENTE:
+            # Âncora da recorrência = criado_em; o slot 0 é a primeira ocorrência.
+            gerar_ocorrencia(arm, d, 0, agora, correlation_id)
+
+
+def cancelar_demanda(arm: ArmazenamentoMemoria, demanda_id: str, agora: datetime,
+                     correlation_id: str, cancelado_por: dict | None = None,
+                     motivo: str | None = None) -> bool:
+    """Cancela e publica `demanda_cancelada`. Idempotente: já cancelada devolve False, sem evento.
+
+    Cancelar um modelo recorrente zera `proximo_slot`: o agendador não gera mais nada.
+    """
+    with arm.transacao():
+        d = arm.demandas.get(demanda_id)
+        if d is None:
+            raise DemandaNaoEncontrada(demanda_id)
+        if d.status is Status.CANCELADA:
+            return False
+        d.status = Status.CANCELADA
+        d.cancelada_em = agora
+        d.proximo_slot = None
+        arm.adicionar_outbox(
+            TOPICO_DEMANDA_CANCELADA, d.demanda_id,
+            demanda_cancelada(d, motivo, cancelado_por or ATOR_SISTEMA, agora, correlation_id),
+        )
+        return True
