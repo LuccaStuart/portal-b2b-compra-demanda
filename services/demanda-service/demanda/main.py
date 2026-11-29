@@ -1,11 +1,23 @@
+import os
+
 from fastapi import FastAPI
+
+SERVICE_NAME = os.getenv("SERVICE_NAME", "demanda-service")
 
 app = FastAPI(title="demanda-service", version="0.1.0")
 
 
+# /health e /health/ready são exigidos pelo deploy da infra; /saude é mantido por compatibilidade.
+@app.get("/health")
 @app.get("/saude")
-def saude():
-    return {"status": "ok", "servico": "demanda-service"}
+def health():
+    return {"status": "ok", "servico": SERVICE_NAME}
+
+
+@app.get("/health/ready")
+def ready():
+    # Ainda sem banco/Kafka em uso, então não há dependência a conferir.
+    return {"status": "ready", "servico": SERVICE_NAME}
 
 
 # TODO (ver docs/04-plano-de-trabalho.md):
