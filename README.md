@@ -35,7 +35,7 @@ entre oferta e demanda.
 | Contratos dos eventos (JSON Schema + exemplo) | Pronto (proposta, em validação com o grupo de Mercado) |
 | Serviço no ar com endpoint de saúde (`/saude`) | Pronto (esqueleto) |
 | Ambiente Docker (Postgres, Redpanda, serviço) | Esqueleto, valores provisórios |
-| API de demandas (criar, listar, consultar, cancelar) | Planejado |
+| API de demandas (criar, listar, consultar, cancelar) | Pronta e testada, com JWT, paginação, erros RFC 7807, `/metrics` e `X-Correlation-Id`; grava em memória até o Postgres e a outbox entrarem |
 | Publicação de `demanda_criada` com outbox | Planejado |
 | Consumo de `produto_cadastrado` | Planejado |
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Lógica pronta e testada em memória; falta confirmar o tópico com Fornecimento e ligar ao Postgres |
@@ -182,17 +182,24 @@ e [`comum/contratos/`](comum/contratos/).
 
 ---
 
-## 6. API REST (proposta)
+## 6. API REST
 
 | Método | Rota | Descrição |
 |---|---|---|
-| POST | `/api/v1/demandas` | Cria uma demanda (única ou recorrente) |
-| GET | `/api/v1/demandas` | Lista as demandas do comprador |
+| POST | `/api/v1/demandas` | Cria uma demanda (única ou recorrente). 201 + `Location` |
+| GET | `/api/v1/demandas?page=1&size=10` | Lista as demandas do comprador (`size` de 1 a 100; acima disso, 422) |
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
-| DELETE | `/api/v1/demandas/{id}` | Cancela uma demanda |
-| GET | `/saude` | Verificação de saúde do serviço (**já implementado**) |
+| DELETE | `/api/v1/demandas/{id}` | Cancela uma demanda (muda o status, não apaga). 204, idempotente |
+| GET | `/health`, `/health/ready`, `/saude` | Saúde do serviço |
+| GET | `/metrics` | Métricas Prometheus (requisições por rota/status, latência, demandas criadas e canceladas) |
 
-Regras: o comprador é identificado **pelo token JWT** (nunca pelo corpo da requisição); escopo exigido: `BUYER`.
+Regras:
+- O comprador vem **do token JWT** (claim `empresa_id`), nunca do corpo: `compradorId` no corpo dá 422.
+- Sem token ou token inválido: 401. Perfil diferente de `comprador`: 403.
+- Demanda de outro comprador responde 404 (só o dono consulta e cancela).
+- `quantidade` e `precoMaximo` aceitam no máximo 2 casas decimais (422 caso contrário). `uf` e `cidade` perdem os espaços das pontas; `uf` vira maiúscula.
+- Todo erro sai em RFC 7807 (`application/problem+json`), com `correlationId` e, em validação, a lista `errors`.
+- O cabeçalho `X-Correlation-Id` é lido (ou gerado), devolvido na resposta, gravado nos logs e usado como `correlationId` dos eventos.
 
 ---
 
