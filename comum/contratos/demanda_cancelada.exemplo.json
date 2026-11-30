@@ -1,0 +1,19 @@
+{
+  "eventId": "e8a1d3c6-4f2b-4d7e-9a05-6b3c1f8e2d47",
+  "eventType": "demanda_cancelada",
+  "eventVersion": "1.0",
+  "timestamp": "2026-11-21T14:30:00.000Z",
+  "source": "demanda-service",
+  "correlationId": "f0e1d2c3b4a596877869504132211a0b",
+  "aggregateId": "dem-130",
+  "payload": {
+    "demandaId": "dem-130",
+    "compradorId": "emp-12",
+    "motivo": "Compra cancelada pelo comprador",
+    "canceladoEm": "2026-11-21T14:30:00.000Z",
+    "canceladoPor": {
+      "empresaId": "emp-12",
+      "usuarioId": "usr-3"
+    }
+  }
+}
