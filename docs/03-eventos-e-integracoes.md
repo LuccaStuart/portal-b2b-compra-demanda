@@ -1,6 +1,6 @@
 # 03. Eventos e integrações
 
-Proposta para revisão do grupo e envio ao Mercado. Formato do envelope: ver `comum/contratos/`.
+Documento oficial dos eventos do serviço de Demanda. Formato do envelope e dos schemas: ver `comum/contratos/`.
 
 ## Eventos publicados
 
@@ -9,27 +9,40 @@ Produtor: demanda-service. Chave: `demandaId`. Consumidor: Mercado.
 
 | Campo | Tipo | Descrição |
 |---|---|---|
-| demandaId | texto | Identificador da demanda |
-| compradorId | texto | Empresa compradora (vem do token) |
-| produtoId | texto | Produto desejado (deve existir na cópia local) |
+| demandaId | texto (1 a 64 caracteres) | Identificador da demanda |
+| compradorId | texto (1 a 64 caracteres) | Empresa compradora (vem do token) |
+| produtoId | texto (1 a 64 caracteres) | Produto desejado (deve existir na cópia local) |
 | unidade | texto | KG, TON, UN, CX ou L |
-| quantidade | número | Maior que zero |
-| precoMaximo | número ou null | Por unidade, em BRL, até 2 casas |
-| destino | objeto | `{cidade, uf}` (a Logística precisa do destino) |
+| quantidade | número | Maior que zero, com no máximo 2 casas decimais |
+| precoMaximo | número ou null | Maior que zero, ou null para "sem teto". Até 2 casas decimais, por unidade, em BRL |
+| destino | objeto | `{cidade, uf}`. A cidade tem de 1 a 255 caracteres; a UF é uma das 27 siglas, em maiúsculas. A Logística precisa do destino |
 | prazoDesejado | data e hora ou null | Até quando precisa receber |
-| tipo | texto | `UNICA` ou `RECORRENTE` |
+| tipo | texto | `UNICA` ou `RECORRENTE`. O valor `PONTUAL` não é usado |
 | frequencia | texto ou null | Para `RECORRENTE`: periodicidade (ex.: `SEMANAL`). Valores a definir |
 | criadoPor | objeto | `{empresaId, usuarioId}` |
 | criadoEm | data e hora | Momento da criação |
 
+Para `RECORRENTE`, este evento é o **modelo** da demanda. O Mercado guarda o modelo, mas ele não entra no balanço. As necessidades concretas saem em `demanda_recorrente_gerada`.
+
 ### `demanda_recorrente_gerada`
-Ocorrência concreta gerada por uma demanda recorrente.
+Consumidor: Mercado. Chave: `demandaId` da demanda recorrente de origem.
 
-Campos: `demandaId` (recorrente de origem), `ocorrenciaId`, `compradorId`, `produtoId`, `unidade`, `quantidade`,
-`precoMaximo`, `destino`, `prazoDesejado`, `geradoEm`, `proximaOcorrenciaEm`.
+Ocorrência concreta gerada por uma demanda recorrente. Campos: `demandaId` (recorrente de origem), `ocorrenciaId` (UUID, único no sistema, nunca igual a outro `demandaId` ou `ocorrenciaId`), `compradorId`, `produtoId`, `unidade`, `quantidade`, `precoMaximo`, `destino`, `prazoDesejado`, `geradoEm`, `proximaOcorrenciaEm`.
 
-### `demanda_cancelada` (proposto)
+Regras:
+- A primeira ocorrência sai como `demanda_recorrente_gerada` na criação da recorrente. As seguintes saem pelo agendador, no período definido.
+- Depois do `demanda_cancelada` de um modelo, o serviço não gera mais ocorrências dele.
+
+### `demanda_cancelada`
+Consumidor: Mercado. Chave: `demandaId` cancelado.
+
 Campos: `demandaId`, `compradorId`, `motivo` (opcional), `canceladoEm`, `canceladoPor`.
+
+Regras:
+- Para uma demanda única, tira a demanda do balanço.
+- Para um modelo recorrente, o Mercado cancela também as ocorrências pendentes. Não é preciso enviar um cancelamento por ocorrência.
+- Para cancelar uma única ocorrência, o evento usa `demandaId` igual ao `ocorrenciaId`.
+- Quando o produto é excluído, o serviço publica este evento para cada demanda única aberta e para cada modelo recorrente do produto.
 
 ## Eventos consumidos
 
@@ -44,6 +57,18 @@ Campos: `demandaId`, `compradorId`, `motivo` (opcional), `canceladoEm`, `cancela
 - **`estoque_atualizado`:** confirmado que o `demanda-service` **não consome** este evento na v1. A lista de consumidores do contrato v2.6 está correta ao não incluir a Demanda, pois a avaliação automática de reposição ficou fora do escopo da v1.
 - **`fornecimento_criado` e `fornecimento_atualizado`:** não são consumidos pela Demanda na v1 (o cruzamento entre oferta e demanda é responsabilidade do `mercado-service`).
 - **Campos ignorados nos eventos de produto:** em `produto_cadastrado`, `produto_atualizado` e `produto_excluido`, o `demanda-service` não utiliza `tipoTransporte`, `pesoUnitarioKg`, `cadastradoPor`, `atualizadoPor` nem `excluidoPor` na v1.
+
+## Regras acordadas com o Mercado
+
+Respostas dadas ao grupo de Mercado nas issues de consistência e validação dos eventos.
+
+- **Chave das mensagens:** `demanda_criada` e `demanda_cancelada` usam `demandaId`. `demanda_recorrente_gerada` usa o `demandaId` da recorrente de origem. Assim, o cancelamento de um modelo chega depois das ocorrências dele.
+- **Primeira ocorrência:** sai como `demanda_recorrente_gerada` na criação da recorrente.
+- **Expiração:** não existe evento de expiração na v1. O Mercado trata a demanda com `prazoDesejado` vencido por conta própria.
+- **Edição:** a demanda não é editável na v1. Para mudar, o comprador cancela e cria outra. Não existe evento de atualização.
+- **Casas decimais:** `quantidade` e `precoMaximo` têm no máximo 2 casas decimais. O serviço recusa valores com mais casas antes de gravar e publicar.
+- **Tipo:** apenas `UNICA` e `RECORRENTE`. Não se publica `PONTUAL`.
+- **Destino:** o `pedido_criado` não precisa do destino, que é informado no Pedidos depois da venda. O destino continua obrigatório nos eventos de demanda.
 
 ## O que pedir a cada grupo
 
