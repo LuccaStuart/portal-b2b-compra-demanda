@@ -1,0 +1,233 @@
+"""API REST de demandas: criar, listar, consultar e cancelar.
+
+- O comprador (empresa) vem SEMPRE do token (`exigir_comprador`); `compradorId` no corpo dá 422.
+- Demanda de outro comprador responde 404, como se não existisse, para não revelar que existe.
+- Erros saem em RFC 7807 (ver problemas.py).
+
+As rotas são `async def` de propósito: rodam no laço de eventos, uma por vez, então não
+disputam o ArmazenamentoMemoria (que não é thread-safe). Quando o Postgres entrar, a
+transação do banco assume esse papel.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.alias_generators import to_camel
+
+from . import correlacao, metricas
+from .armazenamento import ArmazenamentoMemoria
+from .auth import Usuario, exigir_comprador
+from .demandas import (DemandaInvalida, DemandaNaoEncontrada, ProdutoIndisponivel,
+                       cancelar_demanda, registrar_demanda)
+from .dominio import Demanda, Frequencia, Tipo
+from .eventos import iso, novo_correlation_id
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/demandas", tags=["demandas"])
+
+UFS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA",
+       "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO")
+TAMANHO_MAXIMO_PAGINA = 100
+
+
+# ---------- corpo da requisição ----------
+
+class _Entrada(BaseModel):
+    model_config = ConfigDict(extra="forbid", alias_generator=to_camel,
+                              populate_by_name=True, str_strip_whitespace=True)
+
+
+class DestinoEntrada(_Entrada):
+    cidade: str = Field(min_length=1, max_length=255)
+    uf: str
+
+    @field_validator("uf", mode="before")
+    @classmethod
+    def _uf(cls, v):
+        # Issue #6: " go " é aceito e gravado como "GO".
+        if not isinstance(v, str):
+            raise ValueError("uf deve ser texto")
+        v = v.strip().upper()
+        if v not in UFS:
+            raise ValueError("uf deve ser uma das 27 siglas")
+        return v
+
+
+class CriarDemanda(_Entrada):
+    produto_id: str = Field(min_length=1, max_length=64)
+    unidade: Literal["KG", "TON", "UN", "CX", "L"]
+    # Issue #6: no máximo 2 casas decimais. 10.123 é recusado com 422 antes de gravar.
+    quantidade: Decimal = Field(gt=0, decimal_places=2)
+    preco_maximo: Decimal | None = Field(default=None, gt=0, decimal_places=2)
+    destino: DestinoEntrada
+    prazo_desejado: datetime | None = None
+    tipo: Tipo = Tipo.UNICA
+    frequencia: Frequencia | None = None
+
+    @field_validator("prazo_desejado")
+    @classmethod
+    def _prazo_utc(cls, v: datetime | None):
+        if v is not None and v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)  # sem fuso: assume UTC
+        return v
+
+    @model_validator(mode="after")
+    def _frequencia_conforme_tipo(self):
+        if self.tipo is Tipo.RECORRENTE and self.frequencia is None:
+            raise ValueError("demanda RECORRENTE exige frequencia")
+        if self.tipo is Tipo.UNICA and self.frequencia is not None:
+            raise ValueError("demanda UNICA não pode ter frequencia")
+        return self
+
+
+# ---------- resposta ----------
+
+class DestinoSaida(BaseModel):
+    cidade: str
+    uf: str
+
+
+class AtorSaida(BaseModel):
+    empresaId: str
+    usuarioId: str
+
+
+class DemandaSaida(BaseModel):
+    demandaId: str
+    compradorId: str
+    produtoId: str
+    unidade: str
+    quantidade: float
+    precoMaximo: float | None
+    destino: DestinoSaida
+    prazoDesejado: str | None
+    tipo: Tipo
+    frequencia: Frequencia | None
+    status: str
+    criadoPor: AtorSaida
+    criadoEm: str
+    canceladaEm: str | None
+
+
+class PaginaDemandas(BaseModel):
+    items: list[DemandaSaida]
+    page: int
+    size: int
+    total: int
+
+
+def _saida(d: Demanda) -> dict:
+    return {
+        "demandaId": d.demanda_id,
+        "compradorId": d.comprador_id,
+        "produtoId": d.produto_id,
+        "unidade": d.unidade,
+        "quantidade": float(d.quantidade),
+        "precoMaximo": float(d.preco_maximo) if d.preco_maximo is not None else None,
+        "destino": d.destino,
+        "prazoDesejado": iso(d.prazo_desejado) if d.prazo_desejado else None,
+        "tipo": d.tipo,
+        "frequencia": d.frequencia,
+        "status": d.status.value,
+        "criadoPor": d.criado_por,
+        "criadoEm": iso(d.criado_em),
+        "canceladaEm": iso(d.cancelada_em) if d.cancelada_em else None,
+    }
+
+
+# ---------- dependências ----------
+
+def armazenamento(request: Request) -> ArmazenamentoMemoria:
+    return request.app.state.armazenamento
+
+
+def _agora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _correlation_id() -> str:
+    return correlacao.atual() or novo_correlation_id()
+
+
+def _demanda_do_comprador(arm: ArmazenamentoMemoria, demanda_id: str, usuario: Usuario) -> Demanda:
+    d = arm.demandas.get(demanda_id)
+    if d is None or d.comprador_id != usuario.empresa_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Demanda não encontrada")
+    return d
+
+
+# ---------- rotas ----------
+
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=DemandaSaida)
+async def criar(corpo: CriarDemanda, response: Response,
+                usuario: Usuario = Depends(exigir_comprador),
+                arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    agora = _agora()
+    d = Demanda(
+        demanda_id=str(uuid.uuid4()),
+        comprador_id=usuario.empresa_id,  # do token, nunca do corpo
+        produto_id=corpo.produto_id,
+        unidade=corpo.unidade,
+        quantidade=corpo.quantidade,
+        preco_maximo=corpo.preco_maximo,
+        destino={"cidade": corpo.destino.cidade, "uf": corpo.destino.uf},
+        prazo_desejado=corpo.prazo_desejado,
+        tipo=corpo.tipo,
+        frequencia=corpo.frequencia,
+        criado_por={"empresaId": usuario.empresa_id, "usuarioId": usuario.usuario_id},
+        criado_em=agora,
+    )
+    try:
+        registrar_demanda(arm, d, agora, _correlation_id())
+    except ProdutoIndisponivel:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Produto {d.produto_id} indisponível (excluído)")
+    except DemandaInvalida as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
+    metricas.DEMANDAS_CRIADAS.labels(d.tipo.value).inc()
+    log.info("demanda %s criada (%s) pela empresa %s", d.demanda_id, d.tipo.value, d.comprador_id)
+    response.headers["Location"] = f"{router.prefix}/{d.demanda_id}"
+    return _saida(d)
+
+
+@router.get("", response_model=PaginaDemandas)
+async def listar(page: int = Query(1, ge=1),
+                 size: int = Query(10, ge=1, le=TAMANHO_MAXIMO_PAGINA),
+                 usuario: Usuario = Depends(exigir_comprador),
+                 arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    minhas = sorted((d for d in arm.demandas.values() if d.comprador_id == usuario.empresa_id),
+                    key=lambda d: (d.criado_em, d.demanda_id), reverse=True)
+    inicio = (page - 1) * size
+    return {"items": [_saida(d) for d in minhas[inicio:inicio + size]],
+            "page": page, "size": size, "total": len(minhas)}
+
+
+@router.get("/{demanda_id}", response_model=DemandaSaida)
+async def consultar(demanda_id: str, usuario: Usuario = Depends(exigir_comprador),
+                    arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    return _saida(_demanda_do_comprador(arm, demanda_id, usuario))
+
+
+@router.delete("/{demanda_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancelar(demanda_id: str, usuario: Usuario = Depends(exigir_comprador),
+                   arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    """Muda o status para CANCELADA (não apaga). Cancelar de novo também responde 204, sem novo evento."""
+    _demanda_do_comprador(arm, demanda_id, usuario)  # só o dono cancela
+    try:
+        mudou = cancelar_demanda(
+            arm, demanda_id, _agora(), _correlation_id(),
+            cancelado_por={"empresaId": usuario.empresa_id, "usuarioId": usuario.usuario_id},
+        )
+    except DemandaNaoEncontrada:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Demanda não encontrada")
+    if mudou:
+        metricas.DEMANDAS_CANCELADAS.inc()
+        log.info("demanda %s cancelada pela empresa %s", demanda_id, usuario.empresa_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
