@@ -16,7 +16,8 @@ def test_health_e_ready_para_o_deploy():
     assert c.get("/health/ready").status_code == 200
 
 
-def test_rota_provisoria_do_gateway():
-    c = TestClient(app)
-    assert c.get("/api/v1/demandas").json()["items"] == []
-    assert c.get("/api/v1/demandas?size=101").status_code == 422
+def test_listagem_exige_token():
+    # A rota provisória virou a listagem real: sem token, 401 (detalhes em test_api.py).
+    r = TestClient(app).get("/api/v1/demandas")
+    assert r.status_code == 401
+    assert r.headers["content-type"].startswith("application/problem+json")
