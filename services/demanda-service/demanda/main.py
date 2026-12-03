@@ -1,13 +1,20 @@
+import asyncio
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from . import correlacao, metricas, problemas
 from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
+from .armazenamento_pg import ArmazenamentoPostgres
+from .consumidor import consumir_produto_excluido
+from .publicador import laco_publicador
+from .recorrencia import rodar_agendador
 
 SERVICE_NAME = os.getenv("SERVICE_NAME", "demanda-service")
 
@@ -18,9 +25,31 @@ logging.basicConfig(
 )
 log = logging.getLogger("demanda.http")
 
-app = FastAPI(title="demanda-service", version="0.1.0")
-# PROVISÓRIO: armazenamento em memória até o Postgres + Outbox (issue #10).
-app.state.armazenamento = ArmazenamentoMemoria()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Sobe o agendador e, se configurado, o publicador da outbox e o consumidor do Kafka."""
+    arm = app.state.armazenamento
+    tarefas = [asyncio.create_task(rodar_agendador(
+        arm, float(os.getenv("AGENDADOR_INTERVALO_SEGUNDOS", "30"))))]
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP")
+    if bootstrap and isinstance(arm, ArmazenamentoPostgres):
+        tarefas.append(asyncio.create_task(laco_publicador(arm, bootstrap)))
+        tarefas.append(asyncio.create_task(consumir_produto_excluido(arm, bootstrap)))
+    try:
+        yield
+    finally:
+        for t in tarefas:
+            t.cancel()
+        await asyncio.gather(*tarefas, return_exceptions=True)
+        if isinstance(arm, ArmazenamentoPostgres):
+            arm.fechar()
+
+
+app = FastAPI(title="demanda-service", version="0.1.0", lifespan=lifespan)
+# Com DATABASE_URL, as demandas ficam no Postgres (compartilhado entre réplicas).
+# Sem ela, usa memória (desenvolvimento e testes).
+_dsn = os.getenv("DATABASE_URL")
+app.state.armazenamento = ArmazenamentoPostgres(_dsn) if _dsn else ArmazenamentoMemoria()
 
 problemas.instalar(app)
 app.include_router(rotas_demandas)
@@ -57,8 +86,11 @@ def health():
 
 @app.get("/health/ready")
 def ready():
-    # PROVISÓRIO: ainda sem banco/Kafka em uso, então não há dependência a conferir.
-    # Quando o Postgres entrar, devolver 503 se o banco ou o Kafka estiverem fora.
+    # Confere o banco. (Kafka ainda não é verificado aqui: ver issue de QA sobre /health/ready.)
+    if not app.state.armazenamento.ping():
+        return JSONResponse(status_code=503, content={
+            "status": "DOWN", "codigo": "DEPENDENCIA_INDISPONIVEL",
+            "service": SERVICE_NAME, "timestamp": _agora()})
     return {"status": "UP", "service": SERVICE_NAME, "timestamp": _agora()}
 
 

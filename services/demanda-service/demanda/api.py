@@ -157,7 +157,7 @@ def _correlation_id() -> str:
 
 
 def _demanda_do_comprador(arm: ArmazenamentoMemoria, demanda_id: str, usuario: Usuario) -> Demanda:
-    d = arm.demandas.get(demanda_id)
+    d = arm.obter_demanda(demanda_id)
     if d is None or d.comprador_id != usuario.empresa_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Demanda não encontrada")
     return d
@@ -202,7 +202,7 @@ async def listar(page: int = Query(1, ge=1),
                  size: int = Query(10, ge=1, le=TAMANHO_MAXIMO_PAGINA),
                  usuario: Usuario = Depends(exigir_comprador),
                  arm: ArmazenamentoMemoria = Depends(armazenamento)):
-    minhas = sorted((d for d in arm.demandas.values() if d.comprador_id == usuario.empresa_id),
+    minhas = sorted(arm.listar_demandas_do_comprador(usuario.empresa_id),
                     key=lambda d: (d.criado_em, d.demanda_id), reverse=True)
     inicio = (page - 1) * size
     return {"items": [_saida(d) for d in minhas[inicio:inicio + size]],
