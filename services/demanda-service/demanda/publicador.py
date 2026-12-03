@@ -1,0 +1,46 @@
+"""Publicador da outbox: envia ao Kafka os eventos gravados pela transação da demanda.
+
+Entrega "pelo menos uma vez": se o envio falhar no meio do lote, a transação é desfeita e
+as mensagens são reenviadas depois. O consumidor descarta repetidos pelo `eventId`
+(tabela processed_events). Só para ArmazenamentoPostgres (a memória não tem outbox real).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+log = logging.getLogger(__name__)
+
+
+async def publicar_pendentes(arm, producer, limite: int = 50) -> int:
+    """Envia até `limite` eventos pendentes. Devolve quantos foram enviados."""
+    with arm.transacao():
+        saidas = arm.reservar_outbox(limite)
+        for s in saidas:
+            await producer.send_and_wait(
+                s.topico,
+                key=s.chave.encode("utf-8"),
+                value=json.dumps(s.valor, ensure_ascii=False).encode("utf-8"),
+            )
+            arm.marcar_outbox_enviada(s.valor["eventId"])
+    return len(saidas)
+
+
+async def laco_publicador(arm, bootstrap: str, intervalo_s: float = 1.0) -> None:
+    from aiokafka import AIOKafkaProducer  # import tardio: os testes não precisam do aiokafka
+
+    producer = AIOKafkaProducer(bootstrap_servers=bootstrap, acks="all", enable_idempotence=True)
+    await producer.start()
+    try:
+        while True:
+            try:
+                enviados = await publicar_pendentes(arm, producer)
+            except Exception:
+                log.exception("falha ao publicar a outbox; nova tentativa em 5 s")
+                await asyncio.sleep(5)
+                continue
+            if enviados == 0:
+                await asyncio.sleep(intervalo_s)
+    finally:
+        await producer.stop()

@@ -34,6 +34,7 @@ def gerar_ocorrencia(arm: ArmazenamentoMemoria, d: Demanda, slot: int, agora: da
     while instante_do_slot(d.criado_em, d.frequencia, proximo) <= agora:
         proximo += 1
     d.proximo_slot = proximo
+    arm.salvar_demanda(d)
     arm.adicionar_outbox(
         TOPICO_RECORRENTE_GERADA, d.demanda_id,
         demanda_recorrente_gerada(d, slot, proximo, agora, correlation_id),
@@ -47,7 +48,7 @@ def executar_ciclo(arm: ArmazenamentoMemoria, agora: datetime) -> int:
     for candidata in arm.recorrentes_vencidas(agora):
         try:
             with arm.transacao():
-                d = arm.demandas[candidata.demanda_id]
+                d = arm.obter_demanda(candidata.demanda_id, bloquear=True)
                 # Relê dentro da transação: pode ter sido cancelada entre a busca e aqui.
                 if d.status is not Status.ATIVA or d.proximo_slot is None:
                     continue

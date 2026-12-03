@@ -34,7 +34,7 @@ def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
     `demanda_criada`; as duas usam a chave `demandaId`, então o Mercado as recebe nessa ordem.
     """
     with arm.transacao():
-        if d.demanda_id in arm.demandas:
+        if arm.existe_demanda(d.demanda_id):
             raise DemandaInvalida(f"demanda {d.demanda_id} já existe")
         if not arm.produto_disponivel(d.produto_id):
             raise ProdutoIndisponivel(d.produto_id)
@@ -42,7 +42,7 @@ def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
             raise DemandaInvalida("demanda recorrente exige frequencia")
         if d.tipo is Tipo.UNICA and d.frequencia is not None:
             raise DemandaInvalida("demanda única não pode ter frequencia")
-        arm.demandas[d.demanda_id] = d
+        arm.salvar_demanda(d)
         arm.adicionar_outbox(TOPICO_DEMANDA_CRIADA, d.demanda_id,
                              demanda_criada(d, agora, correlation_id))
         if d.tipo is Tipo.RECORRENTE:
@@ -58,7 +58,7 @@ def cancelar_demanda(arm: ArmazenamentoMemoria, demanda_id: str, agora: datetime
     Cancelar um modelo recorrente zera `proximo_slot`: o agendador não gera mais nada.
     """
     with arm.transacao():
-        d = arm.demandas.get(demanda_id)
+        d = arm.obter_demanda(demanda_id, bloquear=True)
         if d is None:
             raise DemandaNaoEncontrada(demanda_id)
         if d.status is Status.CANCELADA:
@@ -66,6 +66,7 @@ def cancelar_demanda(arm: ArmazenamentoMemoria, demanda_id: str, agora: datetime
         d.status = Status.CANCELADA
         d.cancelada_em = agora
         d.proximo_slot = None
+        arm.salvar_demanda(d)
         arm.adicionar_outbox(
             TOPICO_DEMANDA_CANCELADA, d.demanda_id,
             demanda_cancelada(d, motivo, cancelado_por or ATOR_SISTEMA, agora, correlation_id),

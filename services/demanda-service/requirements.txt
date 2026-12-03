@@ -3,3 +3,5 @@ uvicorn[standard]
 pydantic
 PyJWT
 prometheus-client
+psycopg[binary,pool]
+aiokafka
