@@ -30,7 +30,10 @@ async def publicar_pendentes(arm, producer, limite: int = 50) -> int:
 async def laco_publicador(arm, bootstrap: str, intervalo_s: float = 1.0) -> None:
     from aiokafka import AIOKafkaProducer  # import tardio: os testes não precisam do aiokafka
 
-    producer = AIOKafkaProducer(bootstrap_servers=bootstrap, acks="all", enable_idempotence=True)
+    from .kafka_config import opcoes_kafka
+
+    producer = AIOKafkaProducer(bootstrap_servers=bootstrap, acks="all", enable_idempotence=True,
+                                **opcoes_kafka())
     await producer.start()
     try:
         while True:
