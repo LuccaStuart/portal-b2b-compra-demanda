@@ -15,9 +15,11 @@ async def consumir_produto_excluido(arm: ArmazenamentoMemoria, bootstrap: str,
                                     grupo: str = "demanda-service") -> None:
     from aiokafka import AIOKafkaConsumer  # import tardio: os testes não precisam do aiokafka
 
+    from .kafka_config import opcoes_kafka
+
     consumidor = AIOKafkaConsumer(
         TOPICO_PRODUTO_EXCLUIDO, bootstrap_servers=bootstrap, group_id=grupo,
-        enable_auto_commit=False, auto_offset_reset="earliest",
+        enable_auto_commit=False, auto_offset_reset="earliest", **opcoes_kafka(),
     )
     await consumidor.start()
     try:
