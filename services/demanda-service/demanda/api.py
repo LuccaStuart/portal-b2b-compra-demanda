@@ -71,6 +71,14 @@ class CriarDemanda(_Entrada):
     tipo: Tipo = Tipo.UNICA
     frequencia: Frequencia | None = None
 
+    @field_validator("quantidade")
+    @classmethod
+    def _quantidade_inteira(cls, v: Decimal) -> Decimal:
+        # O Banco guarda quantidade_desejada como INT (DR-BD-002): não aceitamos fração.
+        if v != v.to_integral_value():
+            raise ValueError("quantidade deve ser um número inteiro")
+        return v
+
     @field_validator("prazo_desejado")
     @classmethod
     def _prazo_utc(cls, v: datetime | None):
