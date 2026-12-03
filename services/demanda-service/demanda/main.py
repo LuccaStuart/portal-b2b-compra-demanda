@@ -12,6 +12,7 @@ from . import correlacao, metricas, problemas
 from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
 from .armazenamento_pg import ArmazenamentoPostgres
+from .kafka_config import broker_alcancavel
 from .consumidor import consumir_produto_excluido
 from .publicador import laco_publicador
 from .recorrencia import rodar_agendador
@@ -86,8 +87,10 @@ def health():
 
 @app.get("/health/ready")
 def ready():
-    # Confere o banco. (Kafka ainda não é verificado aqui: ver issue de QA sobre /health/ready.)
-    if not app.state.armazenamento.ping():
+    # Confere o banco e, quando configurado, o Kafka (pelo menos um broker alcançável).
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP")
+    kafka_ok = broker_alcancavel(bootstrap) if bootstrap else True
+    if not app.state.armazenamento.ping() or not kafka_ok:
         return JSONResponse(status_code=503, content={
             "status": "DOWN", "codigo": "DEPENDENCIA_INDISPONIVEL",
             "service": SERVICE_NAME, "timestamp": _agora()})

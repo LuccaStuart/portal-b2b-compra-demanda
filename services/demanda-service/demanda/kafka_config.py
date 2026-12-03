@@ -27,3 +27,17 @@ def opcoes_kafka(env: dict | None = None) -> dict:
         contexto = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
         opcoes["ssl_context"] = contexto
     return opcoes
+
+
+def broker_alcancavel(bootstrap: str, timeout: float = 2.0) -> bool:
+    """True se pelo menos um broker da lista aceita conexão TCP (checagem de prontidão)."""
+    import socket
+
+    for endereco in (b.strip() for b in bootstrap.split(",") if b.strip()):
+        host, _, porta = endereco.rpartition(":")
+        try:
+            with socket.create_connection((host, int(porta)), timeout=timeout):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
