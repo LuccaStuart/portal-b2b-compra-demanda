@@ -117,10 +117,17 @@ def test_mais_de_duas_casas_decimais_recusado(c, arm, campo, valor):
     assert arm.demandas == {} and arm.outbox == []  # recusado antes de gravar e publicar
 
 
-@pytest.mark.parametrize("campo,valor", [("quantidade", 10.12), ("quantidade", "10.10"),
-                                         ("precoMaximo", 4.5), ("precoMaximo", None)])
+@pytest.mark.parametrize("campo,valor", [("precoMaximo", 4.5), ("precoMaximo", None)])
 def test_duas_casas_ou_menos_aceito(c, campo, valor):
     criar(c, **{campo: valor})
+
+
+@pytest.mark.parametrize("valor", [10.12, "10.10", 10.5])
+def test_quantidade_fracionada_recusada(c, arm, valor):
+    # Banco (DR-BD-002): quantidade_desejada é INT. Fração é recusada antes de gravar.
+    p = assert_problema(c.post(URL, json=corpo(quantidade=valor), headers=auth()), 422)
+    assert any("quantidade" in e["campo"] for e in p["errors"])
+    assert arm.demandas == {} and arm.outbox == []
 
 
 def test_uf_e_cidade_limpas(c, arm):
