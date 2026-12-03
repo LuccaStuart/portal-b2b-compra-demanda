@@ -54,6 +54,22 @@ class ArmazenamentoMemoria:
         finally:
             self._profundidade = 0
 
+    # --- acesso às demandas (mesma interface que a versão Postgres) ---
+    def obter_demanda(self, demanda_id: str, bloquear: bool = False) -> Demanda | None:
+        return self.demandas.get(demanda_id)
+
+    def existe_demanda(self, demanda_id: str) -> bool:
+        return demanda_id in self.demandas
+
+    def salvar_demanda(self, d: Demanda) -> None:
+        self.demandas[d.demanda_id] = d
+
+    def listar_demandas_do_comprador(self, empresa_id: str) -> list[Demanda]:
+        return [d for d in self.demandas.values() if d.comprador_id == empresa_id]
+
+    def ping(self) -> bool:
+        return True
+
     # --- outbox ---
     def adicionar_outbox(self, topico: str, chave: str, valor: dict) -> None:
         self.outbox.append(SaidaOutbox(topico, chave, valor))
