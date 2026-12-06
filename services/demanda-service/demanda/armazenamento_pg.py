@@ -215,12 +215,34 @@ class ArmazenamentoPostgres:
             r = cur.fetchone()
         return r[0] if r else None
 
-    def marcar_produto_excluido(self, produto_id: str, quando: datetime) -> None:
+    def ultimo_evento_do_produto(self, produto_id: str) -> datetime | None:
         pid = _uuid_ou_none(produto_id)
+        if pid is None:
+            return None
+        with self._cursor() as cur:
+            cur.execute("SELECT evento_em FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
+            r = cur.fetchone()
+        return r[0] if r else None
+
+    def marcar_produto_excluido(self, produto_id: str, quando: datetime,
+                                evento_em: datetime | None = None) -> None:
+        pid = _uuid_ou_none(produto_id)
+        if pid is None:
+            return
         with self._cursor() as cur:
             cur.execute("INSERT INTO demanda.produto_excluido (produto_id, excluido_em) VALUES (%s, %s) "
                         "ON CONFLICT DO NOTHING", (pid, quando))
-            cur.execute("UPDATE demanda.produto_referencia SET ativo = FALSE WHERE produto_id = %s", (pid,))
+            cur.execute(
+                """
+                INSERT INTO demanda.produto_referencia (produto_id, ativo, evento_em)
+                VALUES (%(id)s, FALSE, %(em)s)
+                ON CONFLICT (produto_id) DO UPDATE
+                    SET ativo = FALSE,
+                        evento_em = GREATEST(demanda.produto_referencia.evento_em, EXCLUDED.evento_em),
+                        atualizado_em = NOW()
+                """,
+                {"id": pid, "em": evento_em or quando},
+            )
 
     def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
                                   evento_em: datetime) -> bool:

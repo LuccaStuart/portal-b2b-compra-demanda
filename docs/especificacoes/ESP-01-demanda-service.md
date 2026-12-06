@@ -96,6 +96,7 @@ saúde e métricas.
 | 2 | Novas demandas do produto são recusadas | `test_produto_excluido.py::test_recusa_novas_demandas_do_produto_excluido` |
 | 3 | Evento repetido não publica de novo | `test_produto_excluido.py::test_evento_repetido_nao_publica_de_novo` |
 | 4 | Modelo recorrente do produto para de gerar | `test_produto_excluido.py::test_recorrente_do_produto_para_de_gerar` |
+| 5 | Evento com `timestamp` mais antigo que o último aplicado ao produto é ignorado | `test_produto_excluido.py::test_evento_mais_antigo_que_o_ultimo_aplicado_e_ignorado` |
 
 ---
 
