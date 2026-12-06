@@ -51,7 +51,6 @@ app.state.armazenamento = ArmazenamentoPostgres(_dsn) if _dsn else Armazenamento
 
 problemas.instalar(app)
 app.include_router(rotas_demandas)
-telemetria.configurar(app, SERVICE_NAME)  # OTel -> ADOT -> X-Ray (RNF-32); no-op sem as libs
 
 
 @app.middleware("http")
@@ -63,6 +62,7 @@ async def correlacao_e_metricas(request: Request, call_next):
     try:
         resposta = await call_next(request)
         status = resposta.status_code
+        telemetria.nomear_span_http(request.method, metricas.rota_de(request))
         resposta.headers[correlacao.CABECALHO] = cid
         return resposta
     finally:
@@ -74,6 +74,10 @@ async def correlacao_e_metricas(request: Request, call_next):
 
 def _agora() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Por último: o middleware do OpenTelemetry precisa ser o mais externo (RNF-32).
+telemetria.configurar(app, SERVICE_NAME)
 
 
 # /health e /health/ready são exigidos pelo deploy da infra; /saude é mantido por compatibilidade.

@@ -3,7 +3,7 @@
 Segue o docs/GUIA-OBSERVABILIDADE-GRUPOS.md do kit de infra:
 - SDK lido de OTEL_SERVICE_NAME e OTEL_EXPORTER_OTLP_ENDPOINT (injetados pela infra na AWS);
 - Trace IDs gerados por AwsXRayIdGenerator, compatíveis com o X-Ray;
-- servidor HTTP instrumentado (FastAPI), exceto /health*, /saude e /metrics;
+- servidor HTTP instrumentado (middleware ASGI), exceto /health*, /saude e /metrics;
 - `traceparent` gravado no envelope do evento (atravessa a outbox) e enviado no header Kafka.
 
 Degradação graciosa: sem as bibliotecas ou sem OTEL_EXPORTER_OTLP_ENDPOINT, o serviço sobe
@@ -42,8 +42,9 @@ def configurar(app, service_name: str) -> bool:
         log.warning("OpenTelemetry não instalado; seguindo sem tracing")
         return False
     try:
-        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+        from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
         from opentelemetry.sdk.resources import Resource
+        from opentelemetry.util.http import parse_excluded_urls
         from opentelemetry.sdk.trace import TracerProvider
 
         if not _inicializado:
@@ -68,11 +69,30 @@ def configurar(app, service_name: str) -> bool:
             _trace.set_tracer_provider(provider)
             _inicializado = True
 
-        FastAPIInstrumentor.instrument_app(app, excluded_urls=ROTAS_SEM_TRACE)
+        # Middleware ASGI genérico em vez do FastAPIInstrumentor: este percorre as rotas
+        # internas do FastAPI e quebra a cada mudança nelas (ex.: FastAPI 0.141). O nome do
+        # span ("POST /api/v1/demandas/{demanda_id}") é ajustado depois do roteamento por
+        # `nomear_span_http`, chamado no middleware de correlação do main.py.
+        # Precisa ser o middleware mais externo: chame `configurar` depois dos outros.
+        app.add_middleware(
+            OpenTelemetryMiddleware,
+            excluded_urls=parse_excluded_urls(ROTAS_SEM_TRACE),
+            default_span_details=lambda scope: (scope.get("method", "HTTP"), {}),
+        )
         return True
     except Exception as exc:  # nunca derruba o serviço por causa de tracing
         log.warning("OpenTelemetry não inicializado (%s); seguindo sem tracing", exc)
         return False
+
+
+def nomear_span_http(metodo: str, rota: str) -> None:
+    """Dá ao span HTTP ativo o nome com o template da rota (baixa cardinalidade no X-Ray)."""
+    if _trace is None:
+        return
+    span = _trace.get_current_span()
+    if span.is_recording():
+        span.update_name(f"{metodo} {rota}")
+        span.set_attribute("http.route", rota)
 
 
 def traceparent_atual() -> str | None:
