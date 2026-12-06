@@ -80,8 +80,12 @@ def _agora() -> str:
 telemetria.configurar(app, SERVICE_NAME)
 
 
-# /health e /health/ready são exigidos pelo deploy da infra; /saude é mantido por compatibilidade.
+# /health, /health/live e /health/ready são exigidos pelo kit de infra (GUIA-DEPLOY-GRUPOS).
+# /health e /health/live = liveness: o processo está de pé; não consultam banco nem Kafka,
+# para o container não ser reiniciado por causa de uma dependência fora do ar.
+# /saude é mantido por compatibilidade.
 @app.get("/health")
+@app.get("/health/live")
 @app.get("/saude")
 def health():
     return {"status": "UP", "service": SERVICE_NAME, "timestamp": _agora()}

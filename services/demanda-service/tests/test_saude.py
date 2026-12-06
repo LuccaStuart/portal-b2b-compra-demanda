@@ -45,3 +45,15 @@ def test_ready_reflete_dependencias_banco_fora_503(monkeypatch):
 def test_ready_volta_a_200_quando_banco_volta(monkeypatch):
     ready, _ = _ready_com(monkeypatch, banco_ok=True)
     assert ready.status_code == 200
+
+
+def test_health_live_responde_200_mesmo_com_dependencias_fora(monkeypatch):
+    """Exigida pelo kit (GUIA-DEPLOY-GRUPOS). Liveness não depende de banco nem de Kafka."""
+    import demanda.main as m
+    monkeypatch.setenv("KAFKA_BOOTSTRAP", "127.0.0.1:1")
+    monkeypatch.setattr(m.app.state, "armazenamento", type("A", (), {"ping": lambda self: False})())
+    c = TestClient(m.app)
+    r = c.get("/health/live")
+    assert r.status_code == 200
+    assert r.json()["status"] == "UP" and r.json()["service"] == "demanda-service"
+    assert c.get("/health/ready").status_code == 503  # só a prontidão reflete as dependências

@@ -125,6 +125,7 @@ saúde e métricas.
 | RNF-02 | Correlação | `X-Correlation-Id` é lido ou gerado, devolvido, gravado nos logs e usado nos eventos | `test_api.py::test_correlation_id_*` |
 | RNF-03 | Métricas | `/metrics` em formato Prometheus | `test_api.py::test_metrics_prometheus` |
 | RNF-04 | Prontidão | `/health/ready` responde **503** `DEPENDENCIA_INDISPONIVEL` com Postgres ou Kafka fora, e **200** quando voltam; `/health` fica em 200 | `test_saude.py::test_ready_reflete_dependencias_banco_fora_503`, `test_saude.py::test_ready_volta_a_200_quando_banco_volta`, `test_kafka_config.py::test_ready_recusa_quando_kafka_fora` |
+| RNF-04b | Liveness | `/health` e `/health/live` respondem **200** mesmo com Postgres ou Kafka fora (não reiniciam o container por falha de dependência) | `test_saude.py::test_health_live_responde_200_mesmo_com_dependencias_fora` |
 | RNF-05 | Tempo da prontidão | Checagem do banco limitada a 3 s e de cada broker a 2 s, para responder em menos de 10 s | revisão de código (`armazenamento_pg.TIMEOUT_PING_S`, `kafka_config.broker_alcancavel`) |
 | RNF-06 | Réplicas | Demanda criada numa réplica é lida na outra; sobrevive a reinício | **[PG]** `test_armazenamento_pg.py::test_duas_replicas_enxergam_a_mesma_demanda`, **[PG]** `test_armazenamento_pg.py::test_cancelamento_persiste_entre_instancias` |
 | RNF-07 | Entrega dos eventos | `demanda_criada` chega ao tópico com o mesmo `eventId` gravado na outbox; reenvio não duplica | **[PG]** `test_armazenamento_pg.py::test_publicador_envia_pendentes_e_nao_repete` |
