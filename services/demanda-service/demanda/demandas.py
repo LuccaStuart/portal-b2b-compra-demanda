@@ -46,9 +46,12 @@ def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
         if unidade_produto is not None and unidade_produto != d.unidade:
             raise UnidadeIncompativel(
                 f"unidade {d.unidade} não confere com a do produto {d.produto_id} ({unidade_produto})")
-        if d.tipo is Tipo.RECORRENTE and d.frequencia is None:
-            raise DemandaInvalida("demanda recorrente exige frequencia")
-        if d.tipo is Tipo.UNICA and d.frequencia is not None:
+        tem_frequencia = d.frequencia is not None or d.frequencia_segundos is not None
+        if d.tipo is Tipo.RECORRENTE and not tem_frequencia:
+            raise DemandaInvalida("demanda recorrente exige frequencia ou frequenciaSegundos")
+        if d.tipo is Tipo.RECORRENTE and d.frequencia is not None and d.frequencia_segundos is not None:
+            raise DemandaInvalida("informe frequencia OU frequenciaSegundos, não os dois")
+        if d.tipo is Tipo.UNICA and tem_frequencia:
             raise DemandaInvalida("demanda única não pode ter frequencia")
         arm.salvar_demanda(d)
         arm.adicionar_outbox(TOPICO_DEMANDA_CRIADA, d.demanda_id,

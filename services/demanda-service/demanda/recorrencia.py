@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from .armazenamento import ArmazenamentoMemoria
-from .dominio import Demanda, Status, Tipo, instante_do_slot
+from .dominio import Demanda, Status, Tipo, instante_da_ocorrencia
 from .eventos import TOPICO_RECORRENTE_GERADA, demanda_recorrente_gerada, novo_correlation_id
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ def gerar_ocorrencia(arm: ArmazenamentoMemoria, d: Demanda, slot: int, agora: da
     if not arm.registrar_ocorrencia(d.demanda_id, slot):
         return False  # slot já gerado
     proximo = slot + 1
-    while instante_do_slot(d.criado_em, d.frequencia, proximo) <= agora:
+    while instante_da_ocorrencia(d, proximo) <= agora:
         proximo += 1
     d.proximo_slot = proximo
     arm.salvar_demanda(d)
@@ -52,7 +52,7 @@ def executar_ciclo(arm: ArmazenamentoMemoria, agora: datetime) -> int:
                 # Relê dentro da transação: pode ter sido cancelada entre a busca e aqui.
                 if d.status is not Status.ATIVA or d.proximo_slot is None:
                     continue
-                if instante_do_slot(d.criado_em, d.frequencia, d.proximo_slot) > agora:
+                if instante_da_ocorrencia(d, d.proximo_slot) > agora:
                     continue
                 if gerar_ocorrencia(arm, d, d.proximo_slot, agora, novo_correlation_id()):
                     geradas += 1

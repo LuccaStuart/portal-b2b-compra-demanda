@@ -40,7 +40,9 @@ entre oferta e demanda.
 | Consumo de `produto_cadastrado` / `produto_atualizado` | Pronto: alimenta `produto_referencia`, valida produto e unidade, descarta evento repetido ou mais antigo |
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Pronto (Postgres e memória); tópico configurável por `TOPICO_PRODUTO_EXCLUIDO` |
 | Demanda recorrente (agendador + `demanda_recorrente_gerada`) | Pronta: 1ª ocorrência na criação, UUID por ocorrência, parada no cancelamento, ligada à API, ao Postgres e à outbox |
-| Idempotência, retry e DLT | Idempotência pronta (`processed_events`); retry e DLT planejados |
+| Idempotência, retry e DLT | Prontos: `processed_events`, retry após 1 s/2 s/4 s e envio ao `demanda.dlt` |
+| Recorrência em segundos (RF-05.2) | Pronta: `frequenciaSegundos` (ex.: 10) e agendador a cada 1 s |
+| Consumo de `empresa_cadastrada` | Pronto: cópia local em `empresa_referencia` |
 | Observabilidade | Logs JSON com `correlationId`, `/metrics` no padrão do kit, OpenTelemetry → X-Ray e `traceparent` nos eventos Kafka |
 | Deploy | Workflow do kit: Trivy (0 CRITICAL) antes do ECR e rolling update app1 → app2 |
 | Prontidão (`/health/ready`) | 503 `DEPENDENCIA_INDISPONIVEL` com Postgres ou Kafka fora |
@@ -145,10 +147,12 @@ Todos os eventos usam um envelope comum e a chave da mensagem é o `aggregateId`
 
 | Evento | Origem | Uso |
 |---|---|---|
-| `produto_cadastrado` | Fornecimento e Produtos | Manter cópia local de produtos para validar demandas |
-| `produto_atualizado`, `produto_excluido` | Fornecimento e Produtos | Propostos, ainda sem tópico definido |
-| `estoque_atualizado` | Fornecimento | A confirmar (necessário para reposição) |
-| `pedido_atualizado` | Pedidos | A confirmar (necessário para status de compra) |
+| `empresa_cadastrada` | Autenticação | Cópia local de empresas (`empresa_referencia`) |
+| `produto_cadastrado`, `produto_atualizado` | Fornecimento e Produtos | Cópia local de produtos (`produto_referencia`) para validar produto e unidade |
+| `produto_excluido` | Fornecimento e Produtos | Cancela as demandas do produto e recusa novas |
+
+Mensagem que falha é tentada de novo após 1 s, 2 s e 4 s; depois vai para `demanda.dlt` com os
+cabeçalhos do erro. `estoque_atualizado` e `pedido_atualizado` não são consumidos na v1.
 
 ### Exemplo: `demanda_criada`
 
@@ -191,7 +195,7 @@ e [`comum/contratos/`](comum/contratos/).
 | Método | Rota | Descrição |
 |---|---|---|
 | POST | `/api/v1/demandas` | Cria uma demanda (única ou recorrente). 201 + `Location` |
-| GET | `/api/v1/demandas?page=1&size=10` | Lista as demandas do comprador (`size` de 1 a 100; acima disso, 422) |
+| GET | `/api/v1/demandas?page=1&size=10&sort=criadoEm,desc` | Lista as demandas do comprador (`size` de 1 a 100; acima disso, 422; `sort` por `criadoEm`, `prazoDesejado`, `quantidade`, `precoMaximo`, `status`, `tipo` ou `produtoId`) |
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
 | DELETE | `/api/v1/demandas/{id}` | Cancela uma demanda (muda o status, não apaga). 204, idempotente |
 | GET | `/health`, `/health/live`, `/saude` | Vivo: 200 enquanto o processo está de pé |

@@ -7,14 +7,73 @@ on:
 
 jobs:
   pytest:
+    name: pytest (com PostgreSQL real)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/demanda-service
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: teste
+          POSTGRES_PASSWORD: teste
+          POSTGRES_DB: portal_b2b
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U teste -d portal_b2b"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: teste
+      PGPASSWORD: teste
+      PGDATABASE: portal_b2b
+      DATABASE_URL_TESTE: postgresql://teste:teste@localhost:5432/portal_b2b
     steps:
       - uses: actions/checkout@v4
+      # DDL oficial do grupo de Banco (DR-BD-002), base das tabelas public.*
+      - uses: actions/checkout@v4
+        with:
+          repository: zzMaverick/BDSD
+          path: bdsd
+      - name: Aplicar o DDL do Banco e as migrações do schema demanda
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f bdsd/01_estrutura.sql
+          for f in services/demanda-service/migracoes/0*.sql; do
+            echo "==> $f"
+            psql -X -v ON_ERROR_STOP=1 -f "$f"
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements-test.txt
-      - run: pytest -q
+        working-directory: services/demanda-service
+      - run: pytest -q -rs
+        working-directory: services/demanda-service
+
+  imagem:
+    name: Imagem Docker (SW-01, RNF-26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t demanda-service:ci .
+      - name: Roda com usuário sem privilégios (SW-01)
+        run: |
+          usuario=$(docker inspect -f '{{.Config.User}}' demanda-service:ci)
+          echo "Usuário da imagem: ${usuario}"
+          [[ -n "${usuario}" && "${usuario}" != "root" && "${usuario}" != "0" && "${usuario}" != 0:* ]]
+      - name: Container sobe e responde /health/live
+        run: |
+          docker run -d --name demanda -p 8104:8104 demanda-service:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8104/health/live && exit 0
+            sleep 1
+          done
+          docker logs demanda
+          exit 1
+      - name: Trivy — 0 CRITICAL corrigível (RNF-26)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: demanda-service:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL
