@@ -106,3 +106,35 @@ def test_configurar_sem_endpoint_nao_derruba(monkeypatch):
 
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     assert telemetria.configurar(FastAPI(), "demanda-service") is True
+
+
+def test_requisicao_http_vira_span_com_template_da_rota_e_liga_ao_evento(spans, monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from demanda.main import app
+
+    from .helpers import SEGREDO_TESTE, token_teste
+
+    monkeypatch.setenv("JWT_SECRET_KEY", SEGREDO_TESTE)
+    monkeypatch.setattr(app.state, "armazenamento", ArmazenamentoMemoria())
+    corpo = {"produtoId": "prod-1", "unidade": "L", "quantidade": 10,
+             "destino": {"cidade": "Goiânia", "uf": "GO"}}
+    r = TestClient(app).post("/api/v1/demandas", json=corpo,
+                             headers={"Authorization": f"Bearer {token_teste()}"})
+    assert r.status_code == 201
+    http = [s for s in spans.get_finished_spans() if s.name == "POST /api/v1/demandas"]
+    assert http, [s.name for s in spans.get_finished_spans()]
+    evento = app.state.armazenamento.outbox[0].valor
+    assert _trace_id(evento["traceparent"]) == f"{http[-1].context.trace_id:032x}"
+
+
+def test_health_nao_gera_span(spans):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from demanda.main import app
+
+    antes = len(spans.get_finished_spans())
+    TestClient(app).get("/health")
+    assert all(not s.name.startswith("GET") for s in spans.get_finished_spans()[antes:])
