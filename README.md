@@ -194,7 +194,8 @@ e [`comum/contratos/`](comum/contratos/).
 | GET | `/api/v1/demandas?page=1&size=10` | Lista as demandas do comprador (`size` de 1 a 100; acima disso, 422) |
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
 | DELETE | `/api/v1/demandas/{id}` | Cancela uma demanda (muda o status, não apaga). 204, idempotente |
-| GET | `/health`, `/health/ready`, `/saude` | Saúde do serviço |
+| GET | `/health`, `/health/live`, `/saude` | Vivo: 200 enquanto o processo está de pé |
+| GET | `/health/ready` | Pronto: 200 com Postgres e Kafka acessíveis, 503 caso contrário |
 | GET | `/metrics` | Métricas Prometheus (requisições por rota/status, latência, demandas criadas e canceladas) |
 
 Regras:
