@@ -5,3 +5,9 @@ PyJWT[crypto]
 prometheus-client
 psycopg[binary,pool]
 aiokafka
+# Observabilidade (kit de infra, GUIA-OBSERVABILIDADE-GRUPOS, RNF-32)
+opentelemetry-api==1.25.0
+opentelemetry-sdk==1.25.0
+opentelemetry-exporter-otlp-proto-http==1.25.0
+opentelemetry-instrumentation-fastapi==0.46b0
+opentelemetry-sdk-extension-aws==2.0.1
