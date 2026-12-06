@@ -70,6 +70,8 @@ class CriarDemanda(_Entrada):
     prazo_desejado: datetime | None = None
     tipo: Tipo = Tipo.UNICA
     frequencia: Frequencia | None = None
+    # RF-05.2: periodicidade em segundos (ex.: 10). Alternativa a `frequencia`.
+    frequencia_segundos: int | None = Field(default=None, ge=1, le=31_536_000, strict=True)
 
     @field_validator("quantidade")
     @classmethod
@@ -88,9 +90,12 @@ class CriarDemanda(_Entrada):
 
     @model_validator(mode="after")
     def _frequencia_conforme_tipo(self):
-        if self.tipo is Tipo.RECORRENTE and self.frequencia is None:
-            raise ValueError("demanda RECORRENTE exige frequencia")
-        if self.tipo is Tipo.UNICA and self.frequencia is not None:
+        informadas = (self.frequencia is not None) + (self.frequencia_segundos is not None)
+        if self.tipo is Tipo.RECORRENTE and informadas == 0:
+            raise ValueError("demanda RECORRENTE exige frequencia ou frequenciaSegundos")
+        if self.tipo is Tipo.RECORRENTE and informadas == 2:
+            raise ValueError("informe frequencia OU frequenciaSegundos, não os dois")
+        if self.tipo is Tipo.UNICA and informadas:
             raise ValueError("demanda UNICA não pode ter frequencia")
         return self
 
@@ -118,6 +123,7 @@ class DemandaSaida(BaseModel):
     prazoDesejado: str | None
     tipo: Tipo
     frequencia: Frequencia | None
+    frequenciaSegundos: int | None
     status: str
     criadoPor: AtorSaida
     criadoEm: str
@@ -143,6 +149,7 @@ def _saida(d: Demanda) -> dict:
         "prazoDesejado": iso(d.prazo_desejado) if d.prazo_desejado else None,
         "tipo": d.tipo,
         "frequencia": d.frequencia,
+        "frequenciaSegundos": d.frequencia_segundos,
         "status": d.status.value,
         "criadoPor": d.criado_por,
         "criadoEm": iso(d.criado_em),
@@ -171,6 +178,38 @@ def _demanda_do_comprador(arm: ArmazenamentoMemoria, demanda_id: str, usuario: U
     return d
 
 
+# ---------- ordenação da listagem (CT-A05) ----------
+
+CAMPOS_ORDENACAO = {
+    "criadoEm": lambda d: d.criado_em,
+    "prazoDesejado": lambda d: d.prazo_desejado,
+    "quantidade": lambda d: d.quantidade,
+    "precoMaximo": lambda d: d.preco_maximo,
+    "status": lambda d: d.status.value,
+    "tipo": lambda d: d.tipo.value,
+    "produtoId": lambda d: d.produto_id,
+}
+
+
+def _ler_ordenacao(sort: str) -> tuple[str, bool]:
+    partes = [p.strip() for p in sort.split(",")]
+    campo = partes[0]
+    direcao = partes[1].lower() if len(partes) > 1 and partes[1] else "asc"
+    if len(partes) > 2 or campo not in CAMPOS_ORDENACAO or direcao not in ("asc", "desc"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"sort inválido: use campo,asc|desc com campo em {', '.join(CAMPOS_ORDENACAO)}")
+    return campo, direcao == "desc"
+
+
+def _ordenar(demandas: list[Demanda], campo: str, decrescente: bool) -> list[Demanda]:
+    """Ordena pelo campo; empate desfeito pelo id. Valores nulos vão sempre para o fim."""
+    valor = CAMPOS_ORDENACAO[campo]
+    com = sorted((d for d in demandas if valor(d) is not None),
+                 key=lambda d: (valor(d), d.demanda_id), reverse=decrescente)
+    sem = sorted((d for d in demandas if valor(d) is None), key=lambda d: d.demanda_id)
+    return com + sem
+
+
 # ---------- rotas ----------
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=DemandaSaida)
@@ -189,6 +228,7 @@ async def criar(corpo: CriarDemanda, response: Response,
         prazo_desejado=corpo.prazo_desejado,
         tipo=corpo.tipo,
         frequencia=corpo.frequencia,
+        frequencia_segundos=corpo.frequencia_segundos,
         criado_por={"empresaId": usuario.empresa_id, "usuarioId": usuario.usuario_id},
         criado_em=agora,
     )
@@ -208,10 +248,13 @@ async def criar(corpo: CriarDemanda, response: Response,
 @router.get("", response_model=PaginaDemandas)
 async def listar(page: int = Query(1, ge=1),
                  size: int = Query(10, ge=1, le=TAMANHO_MAXIMO_PAGINA),
+                 sort: str = Query("criadoEm,desc", description=(
+                     "campo,direção (CT-A05). Campos: " + ", ".join(CAMPOS_ORDENACAO)
+                     + ". Direção: asc ou desc.")),
                  usuario: Usuario = Depends(exigir_comprador),
                  arm: ArmazenamentoMemoria = Depends(armazenamento)):
-    minhas = sorted(arm.listar_demandas_do_comprador(usuario.empresa_id),
-                    key=lambda d: (d.criado_em, d.demanda_id), reverse=True)
+    campo, decrescente = _ler_ordenacao(sort)
+    minhas = _ordenar(arm.listar_demandas_do_comprador(usuario.empresa_id), campo, decrescente)
     inicio = (page - 1) * size
     return {"items": [_saida(d) for d in minhas[inicio:inicio + size]],
             "page": page, "size": size, "total": len(minhas)}

@@ -45,6 +45,8 @@ class Demanda:
     preco_maximo: Decimal | None = None
     prazo_desejado: datetime | None = None
     frequencia: Frequencia | None = None
+    # RF-05.2 (versão reduzida da turma): periodicidade em segundos, alternativa a `frequencia`.
+    frequencia_segundos: int | None = None
     status: Status = Status.ATIVA
     # Recorrente: índice do próximo slot a gerar. None = nada mais a gerar.
     proximo_slot: int | None = None
@@ -68,6 +70,15 @@ def instante_do_slot(inicio: datetime, frequencia: Frequencia, slot: int) -> dat
         return _somar_meses(inicio, slot)
     dias = {Frequencia.DIARIA: 1, Frequencia.SEMANAL: 7, Frequencia.QUINZENAL: 14}[frequencia]
     return inicio + timedelta(days=dias * slot)
+
+
+def instante_da_ocorrencia(d: "Demanda", slot: int) -> datetime:
+    """Momento do slot de uma demanda recorrente, pela frequência em segundos ou pelo calendário."""
+    if d.frequencia_segundos:
+        return d.criado_em + timedelta(seconds=d.frequencia_segundos * slot)
+    if d.frequencia is None:
+        raise ValueError(f"demanda {d.demanda_id} sem frequência")
+    return instante_do_slot(d.criado_em, d.frequencia, slot)
 
 
 def id_ocorrencia(demanda_id: str, slot: int) -> str:

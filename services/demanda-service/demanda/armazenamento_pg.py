@@ -19,12 +19,13 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .armazenamento import SaidaOutbox
-from .dominio import Demanda, Frequencia, Status, Tipo, instante_do_slot
+from .dominio import Demanda, Frequencia, Status, Tipo, instante_da_ocorrencia
 
 # Tabela de negócio do Banco (public.demanda) + detalhes nossos (demanda.detalhe), pelo mesmo id.
 _COLUNAS = ("d.id, d.tipo_demanda, d.comprador_id, d.produto_id, x.unidade, d.quantidade_desejada, "
             "d.preco_maximo, x.cidade, x.uf, d.data_limite, d.frequencia, d.status, d.data_criacao, "
-            "x.criado_por_empresa, x.criado_por_usuario, x.proximo_slot, x.cancelada_em")
+            "x.criado_por_empresa, x.criado_por_usuario, x.proximo_slot, x.cancelada_em, "
+            "x.frequencia_segundos")
 _FROM = "FROM public.demanda d JOIN demanda.detalhe x ON x.demanda_id = d.id"
 TIMEOUT_PING_S = 3.0
 
@@ -98,7 +99,7 @@ class ArmazenamentoPostgres:
     def _para_demanda(r) -> Demanda:
         (demanda_id, tipo, comprador_id, produto_id, unidade, quantidade, preco_maximo, cidade, uf,
          prazo, frequencia, status, criado_em, criado_empresa, criado_usuario, proximo_slot,
-         cancelada_em) = r
+         cancelada_em, frequencia_segundos) = r
         return Demanda(
             demanda_id=str(demanda_id), comprador_id=str(comprador_id), produto_id=str(produto_id),
             unidade=unidade,
@@ -107,6 +108,7 @@ class ArmazenamentoPostgres:
             criado_em=criado_em, preco_maximo=Decimal(preco_maximo) if preco_maximo is not None else None,
             prazo_desejado=_data_para_datetime(prazo), frequencia=Frequencia(frequencia) if frequencia else None,
             status=Status(status), proximo_slot=proximo_slot, cancelada_em=cancelada_em,
+            frequencia_segundos=frequencia_segundos,
         )
 
     # --- demandas ---
@@ -148,13 +150,14 @@ class ArmazenamentoPostgres:
             cur.execute(
                 """
                 INSERT INTO demanda.detalhe (demanda_id, unidade, cidade, uf, criado_por_empresa,
-                    criado_por_usuario, proximo_slot, cancelada_em)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    criado_por_usuario, proximo_slot, cancelada_em, frequencia_segundos)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (demanda_id) DO UPDATE SET proximo_slot = EXCLUDED.proximo_slot,
                     cancelada_em = EXCLUDED.cancelada_em
                 """,
                 (d.demanda_id, d.unidade, destino["cidade"], destino["uf"],
-                 d.criado_por["empresaId"], d.criado_por["usuarioId"], d.proximo_slot, d.cancelada_em),
+                 d.criado_por["empresaId"], d.criado_por["usuarioId"], d.proximo_slot, d.cancelada_em,
+                 d.frequencia_segundos),
             )
 
     def listar_demandas_do_comprador(self, empresa_id: str) -> list[Demanda]:
@@ -177,7 +180,7 @@ class ArmazenamentoPostgres:
                         "AND d.status = 'ATIVA' AND x.proximo_slot IS NOT NULL")
             candidatas = [self._para_demanda(r) for r in cur.fetchall()]
         return [d for d in candidatas
-                if instante_do_slot(d.criado_em, d.frequencia, d.proximo_slot) <= agora]
+                if instante_da_ocorrencia(d, d.proximo_slot) <= agora]
 
     # --- ocorrências, produtos, idempotência ---
     def registrar_ocorrencia(self, demanda_id: str, slot: int) -> bool:
@@ -265,6 +268,30 @@ class ArmazenamentoPostgres:
                 RETURNING 1
                 """,
                 {"id": pid, "nome": nome, "unidade": unidade, "em": evento_em},
+            )
+            return cur.fetchone() is not None
+
+    def salvar_empresa_referencia(self, empresa_id: str, razao_social: str | None, cnpj: str | None,
+                                  compradora: bool, ativa: bool, evento_em: datetime) -> bool:
+        """Upsert ordenado: só aplica se o evento é mais novo que o último aplicado."""
+        eid = _uuid_ou_none(empresa_id)
+        if eid is None:
+            return False
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO demanda.empresa_referencia
+                    (empresa_id, razao_social, cnpj, compradora, ativa, evento_em)
+                VALUES (%(id)s, %(razao)s, %(cnpj)s, %(compradora)s, %(ativa)s, %(em)s)
+                ON CONFLICT (empresa_id) DO UPDATE
+                    SET razao_social = EXCLUDED.razao_social, cnpj = EXCLUDED.cnpj,
+                        compradora = EXCLUDED.compradora, ativa = EXCLUDED.ativa,
+                        evento_em = EXCLUDED.evento_em, atualizado_em = NOW()
+                    WHERE demanda.empresa_referencia.evento_em < EXCLUDED.evento_em
+                RETURNING 1
+                """,
+                {"id": eid, "razao": razao_social, "cnpj": cnpj, "compradora": compradora,
+                 "ativa": ativa, "em": evento_em},
             )
             return cur.fetchone() is not None
 

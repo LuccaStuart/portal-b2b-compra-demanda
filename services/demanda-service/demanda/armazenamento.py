@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 
-from .dominio import Demanda, Frequencia, Status, Tipo, instante_do_slot
+from .dominio import Demanda, Frequencia, Status, Tipo, instante_da_ocorrencia
 
 
 @dataclass
@@ -32,18 +32,30 @@ class ProdutoReferencia:
     evento_em: datetime  # timestamp do último evento aplicado (ordem)
 
 
+@dataclass
+class EmpresaReferencia:
+    """Cópia local da empresa (tabela demanda.empresa_referencia)."""
+    empresa_id: str
+    razao_social: str | None
+    cnpj: str | None
+    compradora: bool
+    ativa: bool
+    evento_em: datetime
+
+
 class ArmazenamentoMemoria:
     def __init__(self) -> None:
         self.demandas: dict[str, Demanda] = {}
         self.ocorrencias: set[tuple[str, int]] = set()  # unique (demanda_id, slot)
         self.produtos_excluidos: dict[str, datetime] = {}
         self.produtos_referencia: dict[str, ProdutoReferencia] = {}
+        self.empresas_referencia: dict[str, EmpresaReferencia] = {}
         self.eventos_processados: set[str] = set()  # processed_events
         self.outbox: list[SaidaOutbox] = []
         self._profundidade = 0
 
     _ESTADO = ("demandas", "ocorrencias", "produtos_excluidos", "produtos_referencia",
-               "eventos_processados", "outbox")
+               "empresas_referencia", "eventos_processados", "outbox")
 
     @contextmanager
     def transacao(self):
@@ -96,7 +108,7 @@ class ArmazenamentoMemoria:
         return [d for d in self.demandas.values()
                 if d.tipo is Tipo.RECORRENTE and d.status is Status.ATIVA
                 and d.proximo_slot is not None
-                and instante_do_slot(d.criado_em, d.frequencia, d.proximo_slot) <= agora]
+                and instante_da_ocorrencia(d, d.proximo_slot) <= agora]
 
     def registrar_ocorrencia(self, demanda_id: str, slot: int) -> bool:
         """False se o slot já foi gerado (equivale à violação da chave única no banco)."""
@@ -142,6 +154,17 @@ class ArmazenamentoMemoria:
         self.produtos_referencia[produto_id] = ProdutoReferencia(
             produto_id, nome, unidade, ativo=produto_id not in self.produtos_excluidos,
             evento_em=evento_em)
+        return True
+
+    # --- empresas ---
+    def salvar_empresa_referencia(self, empresa_id: str, razao_social: str | None, cnpj: str | None,
+                                  compradora: bool, ativa: bool, evento_em: datetime) -> bool:
+        """Upsert ordenado: False (sem mudança) se já há um evento mais novo aplicado."""
+        atual = self.empresas_referencia.get(empresa_id)
+        if atual is not None and atual.evento_em >= evento_em:
+            return False
+        self.empresas_referencia[empresa_id] = EmpresaReferencia(
+            empresa_id, razao_social, cnpj, compradora, ativa, evento_em)
         return True
 
     # --- idempotência ---

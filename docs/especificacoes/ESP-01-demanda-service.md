@@ -19,7 +19,8 @@ pytest
 ```
 
 Testes marcados com **[PG]** só rodam com `DATABASE_URL_TESTE` apontando para um Postgres com o DDL do
-Banco e as migrações `003` e `004` aplicadas; sem a variável, são pulados.
+Banco e as migrações `003` a `005` aplicadas; sem a variável, são pulados. No CI (workflow `testes.yml`) eles rodam
+contra um PostgreSQL de verdade, com o DDL do Banco.
 
 ---
 
@@ -27,7 +28,8 @@ Banco e as migrações `003` e `004` aplicadas; sem a variável, são pulados.
 
 **Dentro:** cadastro, consulta, listagem e cancelamento de demandas (única e recorrente); geração das
 ocorrências recorrentes; publicação de `demanda_criada`, `demanda_recorrente_gerada` e
-`demanda_cancelada`; consumo de `produto_cadastrado`, `produto_atualizado` e `produto_excluido`;
+`demanda_cancelada`; consumo de `empresa_cadastrada`, `produto_cadastrado`, `produto_atualizado` e
+`produto_excluido`, com retry e DLT;
 saúde e métricas.
 
 **Fora:** emissão de token (Autenticação), matching (Mercado), pedidos, logística, telas.
@@ -57,6 +59,7 @@ saúde e métricas.
 | 1 | `GET /api/v1/demandas/{id}` do dono responde **200** com a demanda | `test_api.py::test_consultar` |
 | 2 | Demanda inexistente **ou de outro comprador** responde **404** | `test_api.py::test_consultar_inexistente_404`, `test_api.py::test_consultar_de_outro_comprador_404` |
 | 3 | `GET /api/v1/demandas?page&size` lista só as do comprador, da mais nova para a mais antiga, com `items`, `page`, `size`, `total` | `test_api.py::test_listar_so_as_do_comprador_com_paginacao` |
+| 5 | `sort=campo,asc\|desc` (CT-A05) com `criadoEm`, `prazoDesejado`, `quantidade`, `precoMaximo`, `status`, `tipo`, `produtoId`; padrão `criadoEm,desc`; nulos no fim; inválido **422** | `test_api.py::test_ordenacao_*` |
 | 4 | Padrão `page=1`, `size=10`; `size` de 1 a 100; fora disso **422** | `test_api.py::test_listar_padrao_page_1_size_10`, `test_api.py::test_paginacao_invalida_422`, `test_api.py::test_size_100_aceito` |
 
 ### RF-03 · Cancelar — `DELETE /api/v1/demandas/{id}`
@@ -77,6 +80,8 @@ saúde e métricas.
 | 4 | Depois do cancelamento, o agendador não gera mais ocorrências | `test_recorrencia.py::test_cancelar_modelo_para_o_agendador` |
 | 5 | Serviço parado: gera uma ocorrência e pula para o próximo slot futuro (sem rajada) | `test_recorrencia.py::test_servico_parado_gera_uma_ocorrencia_e_pula_para_o_futuro` |
 | 6 | Mensal não deriva o dia (31/01 → 28/02 → 31/03) | `test_recorrencia.py::test_mensal_nao_deriva_o_dia` |
+| 7 | **RF-05.2 oficial:** com `frequenciaSegundos = 10`, em 30 s saem ≥ 2 `demanda_recorrente_gerada` (agendador a cada 1 s) | `test_frequencia_segundos.py::test_criterio_oficial_10s_em_30s_gera_pelo_menos_2_eventos`, `test_frequencia_segundos.py::test_agendador_real_gera_ocorrencias_em_tempo_de_execucao` |
+| 8 | Recorrente aceita `frequencia` **ou** `frequenciaSegundos` (inteiro ≥ 1), nunca os dois; única não aceita nenhum | `test_api.py::test_frequencia_segundos_invalida_422`, `test_api.py::test_criar_recorrente_em_segundos` |
 
 ### RF-05 · Consumo de `produto_cadastrado` / `produto_atualizado`
 
@@ -87,6 +92,24 @@ saúde e métricas.
 | 3 | Evento mais antigo que o último aplicado é descartado | `test_produto_cadastrado.py::test_atualizacao_mais_nova_aplica_e_mais_antiga_descarta`, **[PG]** `test_armazenamento_pg.py::test_produto_referencia_ordenada_e_unidade_validada` |
 | 4 | Produto excluído não volta a ficar ativo por um cadastrado atrasado | `test_produto_cadastrado.py::test_produto_excluido_desativa_e_cadastrado_atrasado_nao_reativa` |
 | 5 | Mensagem malformada é recusada sem efeito | `test_produto_cadastrado.py::test_evento_malformado_recusado` |
+
+### RF-05b · Consumo de `empresa_cadastrada` (Identity)
+
+| # | Critério de aceite | Teste |
+|---|---|---|
+| 1 | O evento grava/atualiza `demanda.empresa_referencia` (razão social, CNPJ, compradora = escopo `BUYER`, ativa) | `test_empresa_cadastrada.py::test_preenche_empresa_referencia` |
+| 2 | Evento repetido ou mais antigo que o último aplicado é ignorado | `test_empresa_cadastrada.py::test_repetido_e_mais_antigo_ignorados` |
+| 3 | Aceita o formato híbrido do Identity (`payload.tenantId` ou `tenant_id` na raiz) | `test_empresa_cadastrada.py::test_aceita_so_os_campos_da_raiz_em_snake_case` |
+
+### RF-05c · Retry e Dead Letter Topic (CT-E05, CT-E06)
+
+| # | Critério de aceite | Teste |
+|---|---|---|
+| 1 | Falha no processamento: novas tentativas após 1 s, 2 s e 4 s | `test_consumidor.py::test_falha_persistente_tenta_com_1_2_4_s_e_vai_ao_dlt`, `test_consumidor.py::test_falha_temporaria_e_recuperada_no_retry` |
+| 2 | Ainda falhando: mensagem vai para `demanda.dlt` com cabeçalhos do erro (tópico, partição, offset, tipo e mensagem do erro, tentativas) e o consumo continua | `test_consumidor.py::test_cabecalhos_dlt_tem_origem_e_erro_e_preservam_os_originais` |
+| 3 | Mensagem malformada vai direto ao DLT, sem retry | `test_consumidor.py::test_mensagem_malformada_vai_direto_ao_dlt_sem_retry` |
+| 4 | Se o envio ao DLT falhar, o offset não é confirmado (mensagem reentregue) | `test_consumidor.py::test_falha_ao_enviar_ao_dlt_sobe_para_nao_confirmar_o_offset` |
+| 5 | Conexão perdida com o broker: o consumidor reconecta sozinho | `test_consumidor.py::test_consumo_supervisionado_reconecta_depois_de_falha` |
 
 ### RF-06 · Consumo de `produto_excluido`
 
@@ -131,6 +154,9 @@ saúde e métricas.
 | RNF-07 | Entrega dos eventos | `demanda_criada` chega ao tópico com o mesmo `eventId` gravado na outbox; reenvio não duplica | **[PG]** `test_armazenamento_pg.py::test_publicador_envia_pendentes_e_nao_repete` |
 | RNF-08 | Contratos | Todo evento publicado valida contra o JSON Schema em `comum/contratos/` | `test_schemas_validacoes.py`, `helpers.validar_contrato` |
 | RNF-09 | Kafka na AWS | `SASL_SSL` + `SCRAM-SHA-256` configurável por variável de ambiente | `test_kafka_config.py` |
+| RNF-13 | Envelope estrito (CT-E01) | O evento publicado tem exatamente os 8 campos do envelope; o `traceparent` vai só no header Kafka | `test_consumidor.py::test_publicado_tem_so_os_8_campos_do_envelope_mesmo_com_traceparent_na_outbox` |
+| RNF-14 | Schema Registry (CT-E07) | No startup, com `SCHEMA_REGISTRY_URL`, registra `demanda_criada`, `demanda_recorrente_gerada` e `demanda_cancelada` (subject `<tópico>-value`, tipo JSON); falha só gera log | `test_schema_registry.py` |
+| RNF-15 | Imagem (SW-01, RNF-26) | Build em múltiplos estágios, usuário não-root, 0 CRITICAL corrigível no Trivy | job `imagem` do workflow `testes.yml` |
 | RNF-10 | Logs estruturados (SW-07, RF-15) | Cada linha de log é JSON em stdout com `timestamp`, `level`, `service`, `correlationId`, `message` | `test_logs.py` |
 | RNF-11 | Métricas no padrão do kit (RNF-31 do portal) | `http_requests_total` com `service`, `method`, `path` (template da rota), `status_code`; `http_request_duration_seconds` com `service`, `method`, `path`; o scrape de `/metrics` não é contado | `test_api.py::test_metrics_prometheus` |
 | RNF-12 | Tracing distribuído (RNF-32 do portal) | OpenTelemetry com IDs do X-Ray exporta para `OTEL_EXPORTER_OTLP_ENDPOINT`; `traceparent` vai no envelope e no header Kafka publicado, e o consumo continua o trace recebido; sem a variável, o serviço sobe normalmente | `test_telemetria.py` |
@@ -148,7 +174,9 @@ saúde e métricas.
 | `JWT_JWKS_CACHE_SEGUNDOS` | Cache da chave pública (padrão 3600) |
 | `JWT_SECRET_KEY` | **Só testes/dev**: habilita HS256. Vazia em produção |
 | `TOPICO_PRODUTO_CADASTRADO`, `TOPICO_PRODUTO_ATUALIZADO`, `TOPICO_PRODUTO_EXCLUIDO` | Nomes dos tópicos consumidos |
-| `AGENDADOR_INTERVALO_SEGUNDOS` | Intervalo do agendador de recorrência (padrão 30) |
+| `SCHEMA_REGISTRY_URL` | Schema Registry do Redpanda (registro dos contratos no startup) |
+| `TOPICO_EMPRESA_CADASTRADA`, `TOPICO_DLT` | Tópico de empresas consumido e Dead Letter Topic (padrões `empresa_cadastrada` e `demanda.dlt`) |
+| `AGENDADOR_INTERVALO_SEGUNDOS` | Intervalo do agendador de recorrência (padrão 1) |
 
 ---
 
@@ -157,6 +185,4 @@ saúde e métricas.
 - **Autenticação:** valores definitivos de `iss` e `aud`.
 - **Fornecimento e Produtos:** nome exato do campo de unidade em `produto_cadastrado` (o serviço aceita
   `unidade`, `unidadeMedida` ou `unidadePadrao`).
-- **Banco de Dados:** aprovação das migrações `003` e `004` do schema `demanda`.
-- **Etapa 8 do plano:** retry com espera crescente e envio ao `demanda.dlt` (hoje a mensagem malformada é
-  descartada com log).
+- **Banco de Dados:** aprovação das migrações `003`, `004` e `005` do schema `demanda`.
