@@ -26,6 +26,7 @@ _COLUNAS = ("d.id, d.tipo_demanda, d.comprador_id, d.produto_id, x.unidade, d.qu
             "d.preco_maximo, x.cidade, x.uf, d.data_limite, d.frequencia, d.status, d.data_criacao, "
             "x.criado_por_empresa, x.criado_por_usuario, x.proximo_slot, x.cancelada_em")
 _FROM = "FROM public.demanda d JOIN demanda.detalhe x ON x.demanda_id = d.id"
+TIMEOUT_PING_S = 3.0
 
 
 def _uuid_ou_none(valor: str):
@@ -48,8 +49,12 @@ class ArmazenamentoPostgres:
     def __init__(self, dsn: str, schema: str = "demanda", tamanho_pool: int = 5) -> None:
         if schema != "demanda":
             raise ValueError("schema fixo em 'demanda' (regra de isolamento de banco)")
-        self._pool = ConnectionPool(dsn, min_size=1, max_size=tamanho_pool, open=True,
-                                    kwargs={"autocommit": False})
+        # connect_timeout e check: com o Postgres fora, a prontidão responde 503 em poucos
+        # segundos (issue #19) em vez de esperar o timeout padrão de 30 s do pool.
+        self._pool = ConnectionPool(dsn, min_size=1, max_size=tamanho_pool, open=False,
+                                    kwargs={"autocommit": False, "connect_timeout": 3},
+                                    check=ConnectionPool.check_connection)
+        self._pool.open(wait=False)  # sobe mesmo com o banco fora; /health/ready mostra 503
         self._local = threading.local()
 
     def fechar(self) -> None:
@@ -82,7 +87,7 @@ class ArmazenamentoPostgres:
 
     def ping(self) -> bool:
         try:
-            with self._pool.connection() as c, c.cursor() as cur:
+            with self._pool.connection(timeout=TIMEOUT_PING_S) as c, c.cursor() as cur:
                 cur.execute("SELECT 1")
                 return cur.fetchone() == (1,)
         except Exception:
@@ -182,21 +187,64 @@ class ArmazenamentoPostgres:
             return cur.fetchone() is not None
 
     def produto_disponivel(self, produto_id: str) -> bool:
-        """O produto precisa existir em public.produto e não pode ter sido excluído (evento)."""
+        """O produto precisa ser conhecido e não pode ter sido excluído (evento).
+
+        Conhecido = está na cópia local `demanda.produto_referencia` (alimentada por
+        produto_cadastrado) ou, enquanto o tópico não está no ar, em `public.produto` do Banco.
+        """
         pid = _uuid_ou_none(produto_id)
         if pid is None:
             return False
         with self._cursor() as cur:
-            cur.execute("SELECT 1 FROM public.produto WHERE id = %s", (pid,))
-            if cur.fetchone() is None:
-                return False
             cur.execute("SELECT 1 FROM demanda.produto_excluido WHERE produto_id = %s", (pid,))
-            return cur.fetchone() is None
+            if cur.fetchone() is not None:
+                return False
+            cur.execute("SELECT ativo FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
+            r = cur.fetchone()
+            if r is not None:
+                return bool(r[0])
+            cur.execute("SELECT 1 FROM public.produto WHERE id = %s", (pid,))
+            return cur.fetchone() is not None
+
+    def unidade_do_produto(self, produto_id: str) -> str | None:
+        pid = _uuid_ou_none(produto_id)
+        if pid is None:
+            return None
+        with self._cursor() as cur:
+            cur.execute("SELECT unidade FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
+            r = cur.fetchone()
+        return r[0] if r else None
 
     def marcar_produto_excluido(self, produto_id: str, quando: datetime) -> None:
+        pid = _uuid_ou_none(produto_id)
         with self._cursor() as cur:
             cur.execute("INSERT INTO demanda.produto_excluido (produto_id, excluido_em) VALUES (%s, %s) "
-                        "ON CONFLICT DO NOTHING", (_uuid_ou_none(produto_id), quando))
+                        "ON CONFLICT DO NOTHING", (pid, quando))
+            cur.execute("UPDATE demanda.produto_referencia SET ativo = FALSE WHERE produto_id = %s", (pid,))
+
+    def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
+                                  evento_em: datetime) -> bool:
+        """Upsert ordenado: só aplica se o evento é mais novo que o último aplicado."""
+        pid = _uuid_ou_none(produto_id)
+        if pid is None:
+            return False  # ids do Banco são UUID; um id fora do formato nunca será usado
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO demanda.produto_referencia (produto_id, nome, unidade, ativo, evento_em)
+                VALUES (%(id)s, %(nome)s, %(unidade)s,
+                        NOT EXISTS (SELECT 1 FROM demanda.produto_excluido WHERE produto_id = %(id)s),
+                        %(em)s)
+                ON CONFLICT (produto_id) DO UPDATE
+                    SET nome = EXCLUDED.nome, unidade = EXCLUDED.unidade,
+                        ativo = EXCLUDED.ativo, evento_em = EXCLUDED.evento_em,
+                        atualizado_em = NOW()
+                    WHERE demanda.produto_referencia.evento_em < EXCLUDED.evento_em
+                RETURNING 1
+                """,
+                {"id": pid, "nome": nome, "unidade": unidade, "em": evento_em},
+            )
+            return cur.fetchone() is not None
 
     def marcar_evento_processado(self, event_id: str) -> bool:
         with self._cursor() as cur:

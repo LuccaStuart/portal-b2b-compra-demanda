@@ -22,16 +22,28 @@ class SaidaOutbox:
     valor: dict
 
 
+@dataclass
+class ProdutoReferencia:
+    """Cópia local do produto (tabela demanda.produto_referencia)."""
+    produto_id: str
+    nome: str | None
+    unidade: str | None
+    ativo: bool
+    evento_em: datetime  # timestamp do último evento aplicado (ordem)
+
+
 class ArmazenamentoMemoria:
     def __init__(self) -> None:
         self.demandas: dict[str, Demanda] = {}
         self.ocorrencias: set[tuple[str, int]] = set()  # unique (demanda_id, slot)
         self.produtos_excluidos: dict[str, datetime] = {}
+        self.produtos_referencia: dict[str, ProdutoReferencia] = {}
         self.eventos_processados: set[str] = set()  # processed_events
         self.outbox: list[SaidaOutbox] = []
         self._profundidade = 0
 
-    _ESTADO = ("demandas", "ocorrencias", "produtos_excluidos", "eventos_processados", "outbox")
+    _ESTADO = ("demandas", "ocorrencias", "produtos_excluidos", "produtos_referencia",
+               "eventos_processados", "outbox")
 
     @contextmanager
     def transacao(self):
@@ -96,10 +108,32 @@ class ArmazenamentoMemoria:
 
     # --- produtos ---
     def produto_disponivel(self, produto_id: str) -> bool:
-        return produto_id not in self.produtos_excluidos
+        """Em memória (dev/testes) um produto desconhecido é aceito; só o excluído é recusado."""
+        if produto_id in self.produtos_excluidos:
+            return False
+        ref = self.produtos_referencia.get(produto_id)
+        return ref is None or ref.ativo
+
+    def unidade_do_produto(self, produto_id: str) -> str | None:
+        ref = self.produtos_referencia.get(produto_id)
+        return ref.unidade if ref else None
 
     def marcar_produto_excluido(self, produto_id: str, quando: datetime) -> None:
         self.produtos_excluidos.setdefault(produto_id, quando)
+        ref = self.produtos_referencia.get(produto_id)
+        if ref is not None:
+            ref.ativo = False
+
+    def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
+                                  evento_em: datetime) -> bool:
+        """Upsert ordenado: False (sem mudança) se já há um evento mais novo aplicado."""
+        atual = self.produtos_referencia.get(produto_id)
+        if atual is not None and atual.evento_em >= evento_em:
+            return False
+        self.produtos_referencia[produto_id] = ProdutoReferencia(
+            produto_id, nome, unidade, ativo=produto_id not in self.produtos_excluidos,
+            evento_em=evento_em)
+        return True
 
     # --- idempotência ---
     def marcar_evento_processado(self, event_id: str) -> bool:

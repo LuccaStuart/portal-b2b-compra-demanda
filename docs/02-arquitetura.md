@@ -14,7 +14,7 @@
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
 | DELETE | `/api/v1/demandas/{id}` | Cancela a demanda |
 
-Escopo exigido no token: `BUYER`. A empresa vem do claim `tenant_id`.
+Token RS256 emitido pelo Identity, validado com a chave pública do JWKS (cache de 1 h). Escopo exigido: `active_scope = BUYER`; `view_mode` precisa ser `SINGLE`. A empresa vem da claim `tenant_id`.
 
 ## Banco (schema `demanda`, a combinar com o grupo de Banco de Dados)
 
