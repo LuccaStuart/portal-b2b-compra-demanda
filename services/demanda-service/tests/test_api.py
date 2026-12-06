@@ -283,8 +283,10 @@ def test_metrics_prometheus(c):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/plain")
     texto = r.text
-    assert 'http_requests_total{method="POST",rota="/api/v1/demandas",status="201"}' in texto
+    assert ('http_requests_total{service="demanda-service",method="POST",'
+            'path="/api/v1/demandas",status_code="201"}') in texto
     # rótulo com o template, não com o id concreto
-    assert 'rota="/api/v1/demandas/{demanda_id}",status="404"' in texto
+    assert 'path="/api/v1/demandas/{demanda_id}",status_code="404"' in texto
+    assert 'path="/metrics"' not in texto
     assert 'demandas_criadas_total{tipo="UNICA"}' in texto
     assert "http_request_duration_seconds_bucket" in texto

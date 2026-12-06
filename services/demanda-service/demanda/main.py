@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import correlacao, metricas, problemas
+from . import correlacao, logs, metricas, problemas, telemetria
 from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
 from .armazenamento_pg import ArmazenamentoPostgres
@@ -20,10 +20,7 @@ from .recorrencia import rodar_agendador
 SERVICE_NAME = os.getenv("SERVICE_NAME", "demanda-service")
 
 correlacao.instalar_no_logging()
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    format="%(asctime)s %(levelname)s [%(correlation_id)s] %(name)s: %(message)s",
-)
+logs.configurar(SERVICE_NAME, os.getenv("LOG_LEVEL", "INFO"))  # JSON em stdout (SW-07)
 log = logging.getLogger("demanda.http")
 
 @asynccontextmanager
@@ -54,6 +51,7 @@ app.state.armazenamento = ArmazenamentoPostgres(_dsn) if _dsn else Armazenamento
 
 problemas.instalar(app)
 app.include_router(rotas_demandas)
+telemetria.configurar(app, SERVICE_NAME)  # OTel -> ADOT -> X-Ray (RNF-32); no-op sem as libs
 
 
 @app.middleware("http")
