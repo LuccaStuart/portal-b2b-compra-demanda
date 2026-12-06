@@ -22,7 +22,8 @@ SEGREDO = "segredo-de-teste-com-pelo-menos-32-bytes!"
 # Tabelas do Banco (public) e as nossas (schema demanda). Empresa, produto e categoria são
 # semeados pelo fixture, porque o Banco exige que existam (chaves estrangeiras).
 TABELAS = ("public.demanda, demanda.detalhe, demanda.outbox, demanda.processed_events, "
-           "demanda.ocorrencia, demanda.produto_excluido, demanda.produto_referencia")
+           "demanda.ocorrencia, demanda.produto_excluido, demanda.produto_referencia, "
+           "demanda.empresa_referencia")
 EMPRESA_ID = "11111111-1111-1111-1111-111111111111"
 PRODUTO_ID = "22222222-2222-2222-2222-222222222222"
 CATEGORIA_ID = "33333333-3333-3333-3333-333333333333"
@@ -142,6 +143,23 @@ def test_produto_excluido_desativa_referencia(replicas):
     r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "L", T0)
     r1.marcar_produto_excluido(PRODUTO_ID, T0)
     assert r2.produto_disponivel(PRODUTO_ID) is False
+
+
+def test_frequencia_em_segundos_persiste(replicas):
+    """RF-05.2: frequencia_segundos gravada em demanda.detalhe e lida pela outra réplica."""
+    r1, r2 = replicas
+    d = replace(demanda(DEM1, recorrente=True), frequencia=None, frequencia_segundos=10)
+    registrar_demanda(r1, d, T0, "c")
+    lida = r2.obter_demanda(DEM1)
+    assert lida.frequencia_segundos == 10 and lida.frequencia is None
+
+
+def test_empresa_referencia_ordenada(replicas):
+    from datetime import timedelta
+    r1, r2 = replicas
+    assert r1.salvar_empresa_referencia(EMPRESA_ID, "Empresa", "00000000000191", True, True, T0) is True
+    assert r2.salvar_empresa_referencia(EMPRESA_ID, "Velha", None, False, False,
+                                        T0 - timedelta(hours=1)) is False
 
 
 class ProdutorFalso:

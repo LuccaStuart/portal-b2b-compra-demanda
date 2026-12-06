@@ -53,7 +53,7 @@ class _Produtor:
         self.enviadas = []
 
     async def send_and_wait(self, topico, key, value, headers=None):
-        self.enviadas.append((topico, headers))
+        self.enviadas.append((topico, headers, json.loads(value)))
 
 
 def test_publicador_envia_traceparent_no_header_kafka(spans):
@@ -68,7 +68,8 @@ def test_publicador_envia_traceparent_no_header_kafka(spans):
     arm.marcar_outbox_enviada = lambda event_id: None
     produtor = _Produtor()
     asyncio.run(publicar_pendentes(arm, produtor))
-    topico, headers = produtor.enviadas[0]
+    topico, headers, publicado = produtor.enviadas[0]
+    assert "traceparent" not in publicado  # envelope com os 8 campos oficiais (CT-E01)
     assert topico == "demanda_criada"
     valor = dict(headers)["traceparent"].decode()
     assert _trace_id(valor) == trace_id  # mesmo trace da requisição

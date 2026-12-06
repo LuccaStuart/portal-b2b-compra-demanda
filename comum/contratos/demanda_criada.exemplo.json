@@ -20,6 +20,7 @@
     "prazoDesejado": "2026-11-30T23:59:59Z",
     "tipo": "UNICA",
     "frequencia": null,
+    "frequenciaSegundos": null,
     "criadoPor": {
       "empresaId": "emp-12",
       "usuarioId": "usr-3"

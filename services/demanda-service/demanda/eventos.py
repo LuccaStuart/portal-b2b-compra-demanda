@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from . import telemetria
-from .dominio import Demanda, id_ocorrencia, instante_do_slot
+from .dominio import Demanda, id_ocorrencia, instante_da_ocorrencia
 
 SOURCE = "demanda-service"
 TOPICO_DEMANDA_CRIADA = "demanda_criada"
@@ -45,8 +45,9 @@ def envelope(tipo: str, aggregate_id: str, payload: dict, agora: datetime, corre
         "aggregateId": aggregate_id,
         "payload": payload,
     }
-    # RNF-32: o trace da requisição atravessa a outbox dentro do envelope; o publicador o
-    # repassa no header Kafka `traceparent`. Sem OpenTelemetry ativo, o campo não aparece.
+    # RNF-32: o trace da requisição atravessa a outbox junto com o evento; o publicador o
+    # tira do envelope (que sai com os 8 campos oficiais, CT-E01) e o manda no header Kafka
+    # `traceparent`. Sem OpenTelemetry ativo, o campo nem é gravado.
     traceparent = telemetria.traceparent_atual()
     if traceparent:
         evento["traceparent"] = traceparent
@@ -65,6 +66,7 @@ def demanda_criada(d: Demanda, agora: datetime, correlation_id: str) -> dict:
         "prazoDesejado": iso(d.prazo_desejado) if d.prazo_desejado else None,
         "tipo": d.tipo.value,
         "frequencia": d.frequencia.value if d.frequencia else None,
+        "frequenciaSegundos": d.frequencia_segundos,
         "criadoPor": d.criado_por,
         "criadoEm": iso(d.criado_em),
     }, agora, correlation_id)
@@ -83,7 +85,7 @@ def demanda_recorrente_gerada(d: Demanda, slot: int, proximo_slot: int, agora: d
         "destino": d.destino,
         "prazoDesejado": iso(d.prazo_desejado) if d.prazo_desejado else None,
         "geradoEm": iso(agora),
-        "proximaOcorrenciaEm": iso(instante_do_slot(d.criado_em, d.frequencia, proximo_slot)),
+        "proximaOcorrenciaEm": iso(instante_da_ocorrencia(d, proximo_slot)),
     }, agora, correlation_id)
 
 

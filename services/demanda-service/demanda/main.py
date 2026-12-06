@@ -8,12 +8,12 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import correlacao, logs, metricas, problemas, telemetria
+from . import correlacao, logs, metricas, problemas, schema_registry, telemetria
 from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
 from .armazenamento_pg import ArmazenamentoPostgres
 from .kafka_config import broker_alcancavel
-from .consumidor import consumir_eventos_de_produto
+from .consumidor import consumir_eventos
 from .publicador import laco_publicador
 from .recorrencia import rodar_agendador
 
@@ -27,12 +27,14 @@ log = logging.getLogger("demanda.http")
 async def lifespan(app: FastAPI):
     """Sobe o agendador e, se configurado, o publicador da outbox e o consumidor do Kafka."""
     arm = app.state.armazenamento
+    # CT-E07: registra os contratos que publicamos (em segundo plano; nunca bloqueia o startup).
+    asyncio.get_running_loop().run_in_executor(None, schema_registry.registrar_no_startup)
     tarefas = [asyncio.create_task(rodar_agendador(
-        arm, float(os.getenv("AGENDADOR_INTERVALO_SEGUNDOS", "30"))))]
+        arm, float(os.getenv("AGENDADOR_INTERVALO_SEGUNDOS", "1"))))]
     bootstrap = os.getenv("KAFKA_BOOTSTRAP")
     if bootstrap and isinstance(arm, ArmazenamentoPostgres):
         tarefas.append(asyncio.create_task(laco_publicador(arm, bootstrap)))
-        tarefas.append(asyncio.create_task(consumir_eventos_de_produto(arm, bootstrap)))
+        tarefas.append(asyncio.create_task(consumir_eventos(arm, bootstrap)))
     try:
         yield
     finally:

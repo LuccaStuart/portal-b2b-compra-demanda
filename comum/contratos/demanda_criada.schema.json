@@ -150,6 +150,14 @@
             "null"
           ]
         },
+        "frequenciaSegundos": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "RF-05.2: periodicidade em segundos (alternativa a frequencia). Null se não informada."
+        },
         "criadoPor": {
           "type": "object",
           "required": [
