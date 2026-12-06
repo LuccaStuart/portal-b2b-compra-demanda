@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import correlacao, metricas, problemas
+from . import correlacao, logs, metricas, problemas, telemetria
 from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
 from .armazenamento_pg import ArmazenamentoPostgres
@@ -20,10 +20,7 @@ from .recorrencia import rodar_agendador
 SERVICE_NAME = os.getenv("SERVICE_NAME", "demanda-service")
 
 correlacao.instalar_no_logging()
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    format="%(asctime)s %(levelname)s [%(correlation_id)s] %(name)s: %(message)s",
-)
+logs.configurar(SERVICE_NAME, os.getenv("LOG_LEVEL", "INFO"))  # JSON em stdout (SW-07)
 log = logging.getLogger("demanda.http")
 
 @asynccontextmanager
@@ -65,6 +62,7 @@ async def correlacao_e_metricas(request: Request, call_next):
     try:
         resposta = await call_next(request)
         status = resposta.status_code
+        telemetria.nomear_span_http(request.method, metricas.rota_de(request))
         resposta.headers[correlacao.CABECALHO] = cid
         return resposta
     finally:
@@ -76,6 +74,10 @@ async def correlacao_e_metricas(request: Request, call_next):
 
 def _agora() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# Por último: o middleware do OpenTelemetry precisa ser o mais externo (RNF-32).
+telemetria.configurar(app, SERVICE_NAME)
 
 
 # /health e /health/ready são exigidos pelo deploy da infra; /saude é mantido por compatibilidade.

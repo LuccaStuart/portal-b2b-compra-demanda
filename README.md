@@ -41,6 +41,8 @@ entre oferta e demanda.
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Pronto (Postgres e memória); tópico configurável por `TOPICO_PRODUTO_EXCLUIDO` |
 | Demanda recorrente (agendador + `demanda_recorrente_gerada`) | Pronta: 1ª ocorrência na criação, UUID por ocorrência, parada no cancelamento, ligada à API, ao Postgres e à outbox |
 | Idempotência, retry e DLT | Idempotência pronta (`processed_events`); retry e DLT planejados |
+| Observabilidade | Logs JSON com `correlationId`, `/metrics` no padrão do kit, OpenTelemetry → X-Ray e `traceparent` nos eventos Kafka |
+| Deploy | Workflow do kit: Trivy (0 CRITICAL) antes do ECR e rolling update app1 → app2 |
 | Prontidão (`/health/ready`) | 503 `DEPENDENCIA_INDISPONIVEL` com Postgres ou Kafka fora |
 | Especificação para o QA | [`docs/especificacoes/ESP-01-demanda-service.md`](docs/especificacoes/ESP-01-demanda-service.md) |
 | Previsão, alertas, reposição, orçamento | Dependem de decisão (ver [seção 12](#12-decisões-em-aberto)) |

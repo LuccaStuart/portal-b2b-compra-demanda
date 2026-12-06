@@ -148,7 +148,7 @@ class ProdutorFalso:
     def __init__(self):
         self.enviadas = []
 
-    async def send_and_wait(self, topico, key, value):
+    async def send_and_wait(self, topico, key, value, headers=None):
         self.enviadas.append((topico, key, value))
 
 
