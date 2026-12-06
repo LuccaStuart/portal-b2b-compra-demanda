@@ -10,6 +10,8 @@ import asyncio
 import json
 import logging
 
+from . import telemetria
+
 log = logging.getLogger(__name__)
 
 
@@ -18,11 +20,16 @@ async def publicar_pendentes(arm, producer, limite: int = 50) -> int:
     with arm.transacao():
         saidas = arm.reservar_outbox(limite)
         for s in saidas:
-            await producer.send_and_wait(
-                s.topico,
-                key=s.chave.encode("utf-8"),
-                value=json.dumps(s.valor, ensure_ascii=False).encode("utf-8"),
-            )
+            # Span de publicação filho do trace da requisição (traceparent do envelope);
+            # o header Kafka leva o traceparent deste span para o consumidor (RNF-32).
+            with telemetria.span_kafka(f"kafka.publish {s.topico}", s.valor.get("traceparent"),
+                                       produtor=True) as headers:
+                await producer.send_and_wait(
+                    s.topico,
+                    key=s.chave.encode("utf-8"),
+                    value=json.dumps(s.valor, ensure_ascii=False).encode("utf-8"),
+                    headers=headers or None,
+                )
             arm.marcar_outbox_enviada(s.valor["eventId"])
     return len(saidas)
 

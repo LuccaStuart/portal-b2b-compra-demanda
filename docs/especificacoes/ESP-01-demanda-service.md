@@ -130,6 +130,9 @@ saúde e métricas.
 | RNF-07 | Entrega dos eventos | `demanda_criada` chega ao tópico com o mesmo `eventId` gravado na outbox; reenvio não duplica | **[PG]** `test_armazenamento_pg.py::test_publicador_envia_pendentes_e_nao_repete` |
 | RNF-08 | Contratos | Todo evento publicado valida contra o JSON Schema em `comum/contratos/` | `test_schemas_validacoes.py`, `helpers.validar_contrato` |
 | RNF-09 | Kafka na AWS | `SASL_SSL` + `SCRAM-SHA-256` configurável por variável de ambiente | `test_kafka_config.py` |
+| RNF-10 | Logs estruturados (SW-07, RF-15) | Cada linha de log é JSON em stdout com `timestamp`, `level`, `service`, `correlationId`, `message` | `test_logs.py` |
+| RNF-11 | Métricas no padrão do kit (RNF-31 do portal) | `http_requests_total` com `service`, `method`, `path` (template da rota), `status_code`; `http_request_duration_seconds` com `service`, `method`, `path`; o scrape de `/metrics` não é contado | `test_api.py::test_metrics_prometheus` |
+| RNF-12 | Tracing distribuído (RNF-32 do portal) | OpenTelemetry com IDs do X-Ray exporta para `OTEL_EXPORTER_OTLP_ENDPOINT`; `traceparent` vai no envelope e no header Kafka publicado, e o consumo continua o trace recebido; sem a variável, o serviço sobe normalmente | `test_telemetria.py` |
 
 ---
 

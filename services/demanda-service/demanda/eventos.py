@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from . import telemetria
 from .dominio import Demanda, id_ocorrencia, instante_do_slot
 
 SOURCE = "demanda-service"
@@ -34,7 +35,7 @@ def novo_correlation_id() -> str:
 
 
 def envelope(tipo: str, aggregate_id: str, payload: dict, agora: datetime, correlation_id: str) -> dict:
-    return {
+    evento = {
         "eventId": str(uuid.uuid4()),
         "eventType": tipo,
         "eventVersion": "1.0",
@@ -44,6 +45,12 @@ def envelope(tipo: str, aggregate_id: str, payload: dict, agora: datetime, corre
         "aggregateId": aggregate_id,
         "payload": payload,
     }
+    # RNF-32: o trace da requisição atravessa a outbox dentro do envelope; o publicador o
+    # repassa no header Kafka `traceparent`. Sem OpenTelemetry ativo, o campo não aparece.
+    traceparent = telemetria.traceparent_atual()
+    if traceparent:
+        evento["traceparent"] = traceparent
+    return evento
 
 
 def demanda_criada(d: Demanda, agora: datetime, correlation_id: str) -> dict:
