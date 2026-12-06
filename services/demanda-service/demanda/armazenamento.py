@@ -118,11 +118,20 @@ class ArmazenamentoMemoria:
         ref = self.produtos_referencia.get(produto_id)
         return ref.unidade if ref else None
 
-    def marcar_produto_excluido(self, produto_id: str, quando: datetime) -> None:
+    def ultimo_evento_do_produto(self, produto_id: str) -> datetime | None:
+        ref = self.produtos_referencia.get(produto_id)
+        return ref.evento_em if ref else None
+
+    def marcar_produto_excluido(self, produto_id: str, quando: datetime,
+                                evento_em: datetime | None = None) -> None:
         self.produtos_excluidos.setdefault(produto_id, quando)
         ref = self.produtos_referencia.get(produto_id)
-        if ref is not None:
-            ref.ativo = False
+        if ref is None:
+            ref = self.produtos_referencia[produto_id] = ProdutoReferencia(
+                produto_id, None, None, ativo=False, evento_em=evento_em or quando)
+        ref.ativo = False
+        if evento_em is not None and evento_em > ref.evento_em:
+            ref.evento_em = evento_em
 
     def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
                                   evento_em: datetime) -> bool:

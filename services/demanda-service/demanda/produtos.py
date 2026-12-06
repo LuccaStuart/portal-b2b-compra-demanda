@@ -53,11 +53,18 @@ def _produto_id(evento: dict, tipos=("produto_excluido",)) -> str:
 def tratar_produto_excluido(arm: ArmazenamentoMemoria, evento: dict, agora: datetime) -> int:
     """Devolve quantas demandas foram canceladas (0 para evento repetido)."""
     produto_id = _produto_id(evento)
+    instante = _instante(evento) if evento.get("timestamp") is not None else None
     with arm.transacao():
         if not arm.marcar_evento_processado(evento["eventId"]):
             log.info("evento %s já processado, ignorado", evento["eventId"])
             return 0
-        arm.marcar_produto_excluido(produto_id, agora)
+        ultimo = arm.ultimo_evento_do_produto(produto_id)
+        if instante is not None and ultimo is not None and instante < ultimo:
+            # Issue #8: evento mais antigo que o último aplicado ao produto é descartado.
+            log.info("produto_excluido %s mais antigo que o último evento do produto %s, ignorado",
+                     evento["eventId"], produto_id)
+            return 0
+        arm.marcar_produto_excluido(produto_id, agora, evento_em=instante)
         correlation_id = evento.get("correlationId") or evento["eventId"]
         canceladas = 0
         for d in arm.demandas_ativas_do_produto(produto_id):
