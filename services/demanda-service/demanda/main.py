@@ -13,7 +13,7 @@ from .api import router as rotas_demandas
 from .armazenamento import ArmazenamentoMemoria
 from .armazenamento_pg import ArmazenamentoPostgres
 from .kafka_config import broker_alcancavel
-from .consumidor import consumir_produto_excluido
+from .consumidor import consumir_eventos_de_produto
 from .publicador import laco_publicador
 from .recorrencia import rodar_agendador
 
@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     bootstrap = os.getenv("KAFKA_BOOTSTRAP")
     if bootstrap and isinstance(arm, ArmazenamentoPostgres):
         tarefas.append(asyncio.create_task(laco_publicador(arm, bootstrap)))
-        tarefas.append(asyncio.create_task(consumir_produto_excluido(arm, bootstrap)))
+        tarefas.append(asyncio.create_task(consumir_eventos_de_produto(arm, bootstrap)))
     try:
         yield
     finally:

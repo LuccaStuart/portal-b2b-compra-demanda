@@ -1,14 +1,12 @@
 import logging
-import time
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 from demanda.armazenamento import ArmazenamentoMemoria
 from demanda.main import app
 
-from .helpers import validar_contrato
+from .helpers import token_teste, validar_contrato
 
 SEGREDO = "segredo-de-teste-com-pelo-menos-32-bytes!"
 URL = "/api/v1/demandas"
@@ -31,10 +29,8 @@ def c(arm):
     return TestClient(app)
 
 
-def auth(empresa="emp-12", usuario="usr-3", perfil="comprador", **extra):
-    claims = {"sub": usuario, "empresa_id": empresa, "perfil": perfil,
-              "exp": int(time.time()) + 300}
-    t = jwt.encode(claims, SEGREDO, algorithm="HS256")
+def auth(empresa="emp-12", usuario="usr-3", perfil="BUYER", **extra):
+    t = token_teste(empresa=empresa, usuario=usuario, escopo=perfil)
     return {"Authorization": f"Bearer {t}", **extra}
 
 
@@ -159,7 +155,7 @@ def test_sem_token_401(c, metodo, rota):
 ])
 def test_perfil_diferente_de_comprador_403(c, arm, metodo, rota):
     kwargs = {"json": corpo()} if metodo == "post" else {}
-    r = getattr(c, metodo)(rota, headers=auth(perfil="fornecedor"), **kwargs)
+    r = getattr(c, metodo)(rota, headers=auth(perfil="SUPPLIER"), **kwargs)
     assert_problema(r, 403)
     assert arm.demandas == {}
 

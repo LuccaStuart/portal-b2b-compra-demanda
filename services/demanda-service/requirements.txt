@@ -1,7 +1,7 @@
 fastapi
 uvicorn[standard]
 pydantic
-PyJWT
+PyJWT[crypto]
 prometheus-client
 psycopg[binary,pool]
 aiokafka
