@@ -3,10 +3,8 @@ com o DDL do Banco (01_estrutura.sql) e a migração 003 do demanda-service apli
 Sem a variável, são pulados."""
 import asyncio
 import os
-import time
 from dataclasses import replace
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,7 +14,7 @@ from demanda.dominio import Status
 from demanda.main import app
 from demanda.publicador import publicar_pendentes
 
-from .helpers import T0, demanda as _demanda_base
+from .helpers import T0, demanda as _demanda_base, token_teste
 
 DSN = os.getenv("DATABASE_URL_TESTE")
 pytestmark = pytest.mark.skipif(not DSN, reason="DATABASE_URL_TESTE não definida")
@@ -24,7 +22,7 @@ SEGREDO = "segredo-de-teste-com-pelo-menos-32-bytes!"
 # Tabelas do Banco (public) e as nossas (schema demanda). Empresa, produto e categoria são
 # semeados pelo fixture, porque o Banco exige que existam (chaves estrangeiras).
 TABELAS = ("public.demanda, demanda.detalhe, demanda.outbox, demanda.processed_events, "
-           "demanda.ocorrencia, demanda.produto_excluido")
+           "demanda.ocorrencia, demanda.produto_excluido, demanda.produto_referencia")
 EMPRESA_ID = "11111111-1111-1111-1111-111111111111"
 PRODUTO_ID = "22222222-2222-2222-2222-222222222222"
 CATEGORIA_ID = "33333333-3333-3333-3333-333333333333"
@@ -66,8 +64,7 @@ def replicas():
 
 
 def auth(empresa=EMPRESA_ID):
-    t = jwt.encode({"sub": "usr-3", "empresa_id": empresa, "perfil": "comprador",
-                    "exp": int(time.time()) + 300}, SEGREDO, algorithm="HS256")
+    t = token_teste(empresa=empresa)
     return {"Authorization": f"Bearer {t}"}
 
 
@@ -126,6 +123,25 @@ def test_produto_excluido_recusa_nova_demanda(replicas):
     r1.marcar_produto_excluido(PRODUTO_ID, T0)
     with pytest.raises(ProdutoIndisponivel):
         registrar_demanda(r2, demanda(DEM9, produto_id=PRODUTO_ID), T0, "c")
+
+
+def test_produto_referencia_ordenada_e_unidade_validada(replicas):
+    """Issue #14: cópia local alimentada por evento, com descarte de evento mais antigo."""
+    from datetime import timedelta
+    from demanda.demandas import UnidadeIncompativel
+    r1, r2 = replicas
+    assert r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "KG", T0) is True
+    assert r2.salvar_produto_referencia(PRODUTO_ID, "Diesel", "TON", T0 - timedelta(hours=1)) is False
+    assert r2.unidade_do_produto(PRODUTO_ID) == "KG"
+    with pytest.raises(UnidadeIncompativel):
+        registrar_demanda(r2, demanda(DEM1), T0, "c")  # demanda de teste é em L
+
+
+def test_produto_excluido_desativa_referencia(replicas):
+    r1, r2 = replicas
+    r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "L", T0)
+    r1.marcar_produto_excluido(PRODUTO_ID, T0)
+    assert r2.produto_disponivel(PRODUTO_ID) is False
 
 
 class ProdutorFalso:
