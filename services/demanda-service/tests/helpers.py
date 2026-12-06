@@ -1,9 +1,11 @@
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+import jwt
 from jsonschema import Draft202012Validator, FormatChecker
 
 from demanda.dominio import Demanda, Frequencia, Tipo
@@ -32,3 +34,15 @@ def demanda(demanda_id="dem-1", produto_id="prod-1", recorrente=False,
 
 def eventos(arm, topico):
     return [s.valor for s in arm.outbox if s.topico == topico]
+
+
+SEGREDO_TESTE = "segredo-de-teste-com-pelo-menos-32-bytes!"
+
+
+def token_teste(empresa="emp-12", usuario="usr-3", escopo="BUYER", view_mode="SINGLE",
+                segredo=SEGREDO_TESTE, alg="HS256", **extra) -> str:
+    """Token HS256 com as mesmas claims do Identity (tenant_id, active_scope, view_mode).
+    Claim com valor None é omitida."""
+    claims = {"sub": usuario, "tenant_id": empresa, "active_scope": escopo,
+              "view_mode": view_mode, "exp": int(time.time()) + 300, **extra}
+    return jwt.encode({k: v for k, v in claims.items() if v is not None}, segredo, algorithm=alg)

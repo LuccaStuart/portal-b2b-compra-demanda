@@ -88,3 +88,26 @@ def test_evento_invalido_e_recusado_sem_efeito(quebra):
     with pytest.raises(EventoInvalido):
         tratar_produto_excluido(arm, evento, T0)
     assert arm.demandas["dem-1"].status is Status.ATIVA and arm.outbox == []
+
+
+def test_evento_mais_antigo_que_o_ultimo_aplicado_e_ignorado():
+    """Issue #8: produto atualizado depois da exclusão; a exclusão atrasada é descartada."""
+    from demanda.produtos import tratar_produto_cadastrado
+    arm = _arm_com(demanda("dem-1"))
+    tratar_produto_cadastrado(arm, {
+        "eventId": "evt-cad", "eventType": "produto_atualizado", "timestamp": "2026-11-13T10:00:00Z",
+        "aggregateId": "prod-1", "payload": {"produtoId": "prod-1", "unidade": "L"}})
+    assert tratar_produto_excluido(arm, _evento(), T0) == 0  # _evento() é de 12/11
+    assert arm.demandas["dem-1"].status is Status.ATIVA
+    assert eventos(arm, "demanda_cancelada") == []
+    registrar_demanda(arm, demanda("dem-2"), T0, "c")  # produto segue disponível
+
+
+def test_exclusao_mais_nova_que_o_cadastro_e_aplicada():
+    from demanda.produtos import tratar_produto_cadastrado
+    arm = _arm_com(demanda("dem-1"))
+    tratar_produto_cadastrado(arm, {
+        "eventId": "evt-cad", "eventType": "produto_cadastrado", "timestamp": "2026-11-11T10:00:00Z",
+        "aggregateId": "prod-1", "payload": {"produtoId": "prod-1"}})
+    assert tratar_produto_excluido(arm, _evento(), T0) == 1
+    assert arm.produtos_referencia["prod-1"].ativo is False

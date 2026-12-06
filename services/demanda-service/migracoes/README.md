@@ -1,4 +1,12 @@
 # Migrações do schema `demanda`
 
-DDL a ser combinado com o grupo de Banco de Dados. Tabelas previstas:
-`demanda`, `produto_referencia`, `outbox`, `processed_events`.
+As tabelas de negócio (`public.demanda`, `public.produto`, `public.empresa`) são do grupo de Banco
+(DDL oficial, DR-BD-002). Aqui ficam só as tabelas do `demanda-service`, no schema `demanda`.
+Aplicar em ordem, depois do `01_estrutura.sql` do Banco:
+
+| Arquivo | Tabelas |
+|---|---|
+| `003_compativel_banco.sql` | `detalhe`, `ocorrencia`, `produto_excluido`, `processed_events`, `outbox` |
+| `004_produto_referencia.sql` | `produto_referencia` (cópia local alimentada por `produto_cadastrado`) |
+
+As versões `001` e `002` foram substituídas pela `003`.

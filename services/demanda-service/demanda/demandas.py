@@ -22,6 +22,10 @@ class ProdutoIndisponivel(ErroDominio):
     """Produto excluído: não aceita novas demandas."""
 
 
+class UnidadeIncompativel(DemandaInvalida):
+    """A unidade da demanda difere da unidade do produto na cópia local (issue #14)."""
+
+
 class DemandaNaoEncontrada(ErroDominio):
     pass
 
@@ -38,6 +42,10 @@ def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
             raise DemandaInvalida(f"demanda {d.demanda_id} já existe")
         if not arm.produto_disponivel(d.produto_id):
             raise ProdutoIndisponivel(d.produto_id)
+        unidade_produto = arm.unidade_do_produto(d.produto_id)
+        if unidade_produto is not None and unidade_produto != d.unidade:
+            raise UnidadeIncompativel(
+                f"unidade {d.unidade} não confere com a do produto {d.produto_id} ({unidade_produto})")
         if d.tipo is Tipo.RECORRENTE and d.frequencia is None:
             raise DemandaInvalida("demanda recorrente exige frequencia")
         if d.tipo is Tipo.UNICA and d.frequencia is not None:
