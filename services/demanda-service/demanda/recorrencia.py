@@ -23,16 +23,26 @@ from .eventos import TOPICO_RECORRENTE_GERADA, demanda_recorrente_gerada, novo_c
 log = logging.getLogger(__name__)
 
 
+def slot_mais_recente_vencido(d: Demanda, agora: datetime) -> int:
+    """Maior slot já vencido em `agora`, partindo do próximo. Os intermediários são pulados."""
+    slot = d.proximo_slot
+    while instante_da_ocorrencia(d, slot + 1) <= agora:
+        slot += 1
+    return slot
+
+
 def gerar_ocorrencia(arm: ArmazenamentoMemoria, d: Demanda, slot: int, agora: datetime,
                      correlation_id: str) -> bool:
-    """Grava a ocorrência, avança o modelo e põe o evento na outbox. Chame dentro de transação."""
+    """Grava a ocorrência e põe o evento na outbox. Chame dentro de transação.
+
+    Não há coluna de próximo slot: o próximo é sempre o seguinte ao último gerado
+    (no Postgres, sai de demanda.ocorrencia).
+    """
     if d.tipo is not Tipo.RECORRENTE or d.status is not Status.ATIVA:
         return False
     if not arm.registrar_ocorrencia(d.demanda_id, slot):
         return False  # slot já gerado
     proximo = slot + 1
-    while instante_da_ocorrencia(d, proximo) <= agora:
-        proximo += 1
     d.proximo_slot = proximo
     arm.salvar_demanda(d)
     arm.adicionar_outbox(
@@ -54,7 +64,8 @@ def executar_ciclo(arm: ArmazenamentoMemoria, agora: datetime) -> int:
                     continue
                 if instante_da_ocorrencia(d, d.proximo_slot) > agora:
                     continue
-                if gerar_ocorrencia(arm, d, d.proximo_slot, agora, novo_correlation_id()):
+                slot = slot_mais_recente_vencido(d, agora)
+                if gerar_ocorrencia(arm, d, slot, agora, novo_correlation_id()):
                     geradas += 1
         except Exception:  # uma demanda com problema não trava as outras
             log.exception("falha ao gerar ocorrência da demanda %s", candidata.demanda_id)

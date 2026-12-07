@@ -23,7 +23,7 @@ class Msg:
 
 
 def _evento(event_id="e1"):
-    return {"eventId": event_id, "eventType": "produto_cadastrado", "timestamp": "2026-11-12T10:00:00Z",
+    return {"eventId": event_id, "eventType": "produto_excluido", "timestamp": "2026-11-12T10:00:00Z",
             "aggregateId": "prod-1", "payload": {"produtoId": "prod-1", "unidade": "L"}}
 
 
@@ -45,13 +45,13 @@ def _rodar(arm, msg, dlt, esperas):
 
 def test_mensagem_ok_nao_vai_ao_dlt():
     arm, dlt, esperas = ArmazenamentoMemoria(), Dlt(), []
-    assert _rodar(arm, Msg("produto_cadastrado", json.dumps(_evento()).encode()), dlt, esperas) is True
-    assert "prod-1" in arm.produtos_referencia and dlt.enviadas == [] and esperas == []
+    assert _rodar(arm, Msg("produto_excluido", json.dumps(_evento()).encode()), dlt, esperas) is True
+    assert "prod-1" in arm.produtos_excluidos and dlt.enviadas == [] and esperas == []
 
 
 def test_falha_temporaria_e_recuperada_no_retry(monkeypatch):
     arm, dlt, esperas = ArmazenamentoMemoria(), Dlt(), []
-    original = arm.salvar_produto_referencia
+    original = arm.marcar_produto_excluido
     falhas = {"n": 2}
 
     def instavel(*a, **k):
@@ -60,8 +60,8 @@ def test_falha_temporaria_e_recuperada_no_retry(monkeypatch):
             raise ConnectionError("banco piscou")
         return original(*a, **k)
 
-    monkeypatch.setattr(arm, "salvar_produto_referencia", instavel)
-    assert _rodar(arm, Msg("produto_cadastrado", json.dumps(_evento()).encode()), dlt, esperas) is True
+    monkeypatch.setattr(arm, "marcar_produto_excluido", instavel)
+    assert _rodar(arm, Msg("produto_excluido", json.dumps(_evento()).encode()), dlt, esperas) is True
     assert esperas == [1, 2]
     assert dlt.enviadas == []
 
@@ -72,8 +72,8 @@ def test_falha_persistente_tenta_com_1_2_4_s_e_vai_ao_dlt(monkeypatch):
     def sempre_falha(*a, **k):
         raise ConnectionError("banco fora")
 
-    monkeypatch.setattr(arm, "salvar_produto_referencia", sempre_falha)
-    msg = Msg("produto_cadastrado", json.dumps(_evento()).encode())
+    monkeypatch.setattr(arm, "marcar_produto_excluido", sempre_falha)
+    msg = Msg("produto_excluido", json.dumps(_evento()).encode())
     assert _rodar(arm, msg, dlt, esperas) is False
     assert esperas == [1, 2, 4]
     [(enviada, erro, tentativas)] = dlt.enviadas
@@ -81,23 +81,23 @@ def test_falha_persistente_tenta_com_1_2_4_s_e_vai_ao_dlt(monkeypatch):
     assert arm.eventos_processados == set()  # nada aplicado pela metade
 
 
-@pytest.mark.parametrize("valor", [b"{nao e json", json.dumps({"eventType": "produto_cadastrado"}).encode()])
+@pytest.mark.parametrize("valor", [b"{nao e json", json.dumps({"eventType": "produto_excluido"}).encode()])
 def test_mensagem_malformada_vai_direto_ao_dlt_sem_retry(valor):
     dlt, esperas = Dlt(), []
-    assert _rodar(ArmazenamentoMemoria(), Msg("produto_cadastrado", valor), dlt, esperas) is False
+    assert _rodar(ArmazenamentoMemoria(), Msg("produto_excluido", valor), dlt, esperas) is False
     assert esperas == [] and dlt.enviadas[0][2] == 1
 
 
 def test_falha_ao_enviar_ao_dlt_sobe_para_nao_confirmar_o_offset():
     with pytest.raises(ConnectionError):
-        _rodar(ArmazenamentoMemoria(), Msg("produto_cadastrado", b"lixo"), Dlt(falhar=True), [])
+        _rodar(ArmazenamentoMemoria(), Msg("produto_excluido", b"lixo"), Dlt(falhar=True), [])
 
 
 def test_cabecalhos_dlt_tem_origem_e_erro_e_preservam_os_originais():
-    msg = Msg("produto_cadastrado", b"x")
+    msg = Msg("produto_excluido", b"x")
     h = dict(cabecalhos_dlt(msg, ValueError("campo X ausente"), 4))
     assert h["traceparent"] == b"00-abc-def-01"
-    assert h["dlt.topico_origem"] == b"produto_cadastrado"
+    assert h["dlt.topico_origem"] == b"produto_excluido"
     assert h["dlt.particao"] == b"2" and h["dlt.offset"] == b"41"
     assert h["dlt.erro_tipo"] == b"ValueError"
     assert h["dlt.erro_mensagem"] == b"campo X ausente"
@@ -110,8 +110,7 @@ def test_topico_dlt_e_o_do_kit():
 
 
 def test_assina_os_topicos_do_catalogo():
-    assert set(topicos_consumidos()) == {"empresa_cadastrada", "produto_cadastrado",
-                                         "produto_atualizado", "produto_excluido"}
+    assert set(topicos_consumidos()) == {"produto_excluido"}
 
 
 def test_consumo_supervisionado_reconecta_depois_de_falha(monkeypatch):

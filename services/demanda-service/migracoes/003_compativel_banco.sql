@@ -1,44 +1,39 @@
--- =============================================================================
--- 003 - Tabelas do demanda-service compatíveis com o DDL do Banco (DR-BD-002).
--- As tabelas de negócio (public.demanda, public.produto, public.empresa) são do Banco
--- e não são alteradas aqui. Este arquivo cria só o que é nosso, no schema `demanda`.
--- Aplicar DEPOIS do 01_estrutura.sql do Banco. Substitui 001 e 002 (obsoletas).
--- =============================================================================
-CREATE SCHEMA IF NOT EXISTS demanda;
+-- Schema demanda (issue #16 / #35): o que o Banco não tem nem pode calcular a partir de public.*.
+-- Aplicar depois do DDL do Banco (01_estrutura.sql). Repetível: IF NOT EXISTS.
+BEGIN;
 
--- Campos que o Banco não tem na demanda (unidade, destino, criador, controle de recorrência).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'portal_ddl') THEN
+        CREATE SCHEMA IF NOT EXISTS demanda AUTHORIZATION portal_ddl;
+        GRANT REFERENCES ON public.demanda TO portal_ddl;
+        PERFORM pg_catalog.set_config('role', 'portal_ddl', true);
+    ELSE
+        CREATE SCHEMA IF NOT EXISTS demanda;
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS demanda.detalhe (
-    demanda_id           UUID PRIMARY KEY,
-    unidade              VARCHAR(30)  NOT NULL,
+    demanda_id           UUID PRIMARY KEY REFERENCES public.demanda (id),
     cidade               VARCHAR(255) NOT NULL,
     uf                   CHAR(2)      NOT NULL,
-    criado_por_empresa   VARCHAR(64)  NOT NULL,
     criado_por_usuario   VARCHAR(64)  NOT NULL,
-    proximo_slot         INTEGER,
-    cancelada_em         TIMESTAMPTZ
+    cancelada_em         TIMESTAMPTZ,
+    frequencia_segundos  INTEGER CHECK (frequencia_segundos IS NULL OR frequencia_segundos >= 1)
 );
 
--- Ocorrências de recorrência: (demanda, slot) é único, o que impede gerar duas vezes.
 CREATE TABLE IF NOT EXISTS demanda.ocorrencia (
-    demanda_id  UUID        NOT NULL,
-    slot        INTEGER     NOT NULL,
+    demanda_id  UUID        NOT NULL REFERENCES public.demanda (id),
+    slot        INTEGER     NOT NULL CHECK (slot >= 0),
     gerada_em   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (demanda_id, slot)
 );
 
--- Produtos excluídos (evento produto_excluido): novas demandas deles são recusadas.
-CREATE TABLE IF NOT EXISTS demanda.produto_excluido (
-    produto_id   UUID PRIMARY KEY,
-    excluido_em  TIMESTAMPTZ NOT NULL
-);
-
--- Eventos já processados pelo consumidor (idempotência por eventId).
 CREATE TABLE IF NOT EXISTS demanda.processed_events (
     event_id      VARCHAR(64) PRIMARY KEY,
     processado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Outbox: eventos gravados na mesma transação da demanda, enviados ao Kafka pelo publicador.
 CREATE TABLE IF NOT EXISTS demanda.outbox (
     id           VARCHAR(64)  PRIMARY KEY,
     event_type   VARCHAR(100) NOT NULL,
@@ -47,4 +42,17 @@ CREATE TABLE IF NOT EXISTS demanda.outbox (
     criado_em    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     enviado_em   TIMESTAMPTZ
 );
-CREATE INDEX IF NOT EXISTS outbox_pendentes_idx ON demanda.outbox (criado_em) WHERE enviado_em IS NULL;
+CREATE INDEX IF NOT EXISTS outbox_pendentes_idx
+    ON demanda.outbox (criado_em) WHERE enviado_em IS NULL;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'svc_demanda') THEN
+        GRANT USAGE ON SCHEMA demanda TO svc_demanda;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA demanda TO svc_demanda;
+    ELSE
+        RAISE NOTICE 'svc_demanda não existe; reexecute os GRANTs depois de criá-la.';
+    END IF;
+END $$;
+
+COMMIT;

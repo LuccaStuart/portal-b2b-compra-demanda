@@ -1,13 +1,17 @@
 # Migrações do schema `demanda`
 
-As tabelas de negócio (`public.demanda`, `public.produto`, `public.empresa`) são do grupo de Banco
-(DDL oficial, DR-BD-002). Aqui ficam só as tabelas do `demanda-service`, no schema `demanda`.
-Aplicar em ordem, depois do `01_estrutura.sql` do Banco:
+As tabelas de negócio (`public.demanda`, `public.produto`, `public.empresa`, `public.empresa_perfil`,
+`public.perfil`) são do grupo de Banco (DDL oficial, DR-BD-002). Aqui fica só o schema `demanda`,
+das tabelas que o `demanda-service` precisa e que o Banco não tem.
+
+Aplicar depois do `01_estrutura.sql` do Banco:
 
 | Arquivo | Tabelas |
 |---|---|
-| `003_compativel_banco.sql` | `detalhe`, `ocorrencia`, `produto_excluido`, `processed_events`, `outbox` |
-| `004_produto_referencia.sql` | `produto_referencia` (cópia local alimentada por `produto_cadastrado`) |
-| `005_frequencia_segundos_e_empresas.sql` | coluna `detalhe.frequencia_segundos` (RF-05.2) e `empresa_referencia` (`empresa_cadastrada`) |
+| `003_compativel_banco.sql` | `demanda.detalhe`, `demanda.ocorrencia`, `demanda.processed_events`, `demanda.outbox` |
 
-As versões `001` e `002` foram substituídas pela `003`.
+O CI (`testes.yml`) aplica todos os `0*.sql` desta pasta, nessa ordem. Se o Banco publicar a migração
+oficial deste schema, esta versão deve ser substituída por ela.
+
+Versões antigas (`001`, `002`, `004` produto_referencia, `005` empresa_referencia e produto_excluido)
+foram removidas: esse desenho saiu com a 006 do Banco (issue #35).

@@ -42,6 +42,8 @@ def registrar_demanda(arm: ArmazenamentoMemoria, d: Demanda, agora: datetime,
             raise DemandaInvalida(f"demanda {d.demanda_id} já existe")
         if not arm.produto_disponivel(d.produto_id):
             raise ProdutoIndisponivel(d.produto_id)
+        if not arm.comprador_habilitado(d.comprador_id):
+            raise DemandaInvalida("comprador não cadastrado como COMPRADOR")
         unidade_produto = arm.unidade_do_produto(d.produto_id)
         if unidade_produto is not None and unidade_produto != d.unidade:
             raise UnidadeIncompativel(

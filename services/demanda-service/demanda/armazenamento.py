@@ -22,40 +22,16 @@ class SaidaOutbox:
     valor: dict
 
 
-@dataclass
-class ProdutoReferencia:
-    """Cópia local do produto (tabela demanda.produto_referencia)."""
-    produto_id: str
-    nome: str | None
-    unidade: str | None
-    ativo: bool
-    evento_em: datetime  # timestamp do último evento aplicado (ordem)
-
-
-@dataclass
-class EmpresaReferencia:
-    """Cópia local da empresa (tabela demanda.empresa_referencia)."""
-    empresa_id: str
-    razao_social: str | None
-    cnpj: str | None
-    compradora: bool
-    ativa: bool
-    evento_em: datetime
-
-
 class ArmazenamentoMemoria:
     def __init__(self) -> None:
         self.demandas: dict[str, Demanda] = {}
         self.ocorrencias: set[tuple[str, int]] = set()  # unique (demanda_id, slot)
         self.produtos_excluidos: dict[str, datetime] = {}
-        self.produtos_referencia: dict[str, ProdutoReferencia] = {}
-        self.empresas_referencia: dict[str, EmpresaReferencia] = {}
         self.eventos_processados: set[str] = set()  # processed_events
         self.outbox: list[SaidaOutbox] = []
         self._profundidade = 0
 
-    _ESTADO = ("demandas", "ocorrencias", "produtos_excluidos", "produtos_referencia",
-               "empresas_referencia", "eventos_processados", "outbox")
+    _ESTADO = ("demandas", "ocorrencias", "produtos_excluidos", "eventos_processados", "outbox")
 
     @contextmanager
     def transacao(self):
@@ -118,54 +94,21 @@ class ArmazenamentoMemoria:
         self.ocorrencias.add(chave)
         return True
 
-    # --- produtos ---
+    # --- produtos e empresas (lidos do Banco: public.produto, public.empresa_perfil) ---
     def produto_disponivel(self, produto_id: str) -> bool:
-        """Em memória (dev/testes) um produto desconhecido é aceito; só o excluído é recusado."""
-        if produto_id in self.produtos_excluidos:
-            return False
-        ref = self.produtos_referencia.get(produto_id)
-        return ref is None or ref.ativo
+        """Em memória (dev/testes) não há catálogo: só o produto excluído é recusado."""
+        return produto_id not in self.produtos_excluidos
 
     def unidade_do_produto(self, produto_id: str) -> str | None:
-        ref = self.produtos_referencia.get(produto_id)
-        return ref.unidade if ref else None
+        """Em memória não há catálogo: None quer dizer 'não verificado'."""
+        return None
 
-    def ultimo_evento_do_produto(self, produto_id: str) -> datetime | None:
-        ref = self.produtos_referencia.get(produto_id)
-        return ref.evento_em if ref else None
+    def comprador_habilitado(self, empresa_id: str) -> bool:
+        """Em memória não há catálogo: não verifica o perfil COMPRADOR."""
+        return True
 
-    def marcar_produto_excluido(self, produto_id: str, quando: datetime,
-                                evento_em: datetime | None = None) -> None:
+    def marcar_produto_excluido(self, produto_id: str, quando: datetime) -> None:
         self.produtos_excluidos.setdefault(produto_id, quando)
-        ref = self.produtos_referencia.get(produto_id)
-        if ref is None:
-            ref = self.produtos_referencia[produto_id] = ProdutoReferencia(
-                produto_id, None, None, ativo=False, evento_em=evento_em or quando)
-        ref.ativo = False
-        if evento_em is not None and evento_em > ref.evento_em:
-            ref.evento_em = evento_em
-
-    def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
-                                  evento_em: datetime) -> bool:
-        """Upsert ordenado: False (sem mudança) se já há um evento mais novo aplicado."""
-        atual = self.produtos_referencia.get(produto_id)
-        if atual is not None and atual.evento_em >= evento_em:
-            return False
-        self.produtos_referencia[produto_id] = ProdutoReferencia(
-            produto_id, nome, unidade, ativo=produto_id not in self.produtos_excluidos,
-            evento_em=evento_em)
-        return True
-
-    # --- empresas ---
-    def salvar_empresa_referencia(self, empresa_id: str, razao_social: str | None, cnpj: str | None,
-                                  compradora: bool, ativa: bool, evento_em: datetime) -> bool:
-        """Upsert ordenado: False (sem mudança) se já há um evento mais novo aplicado."""
-        atual = self.empresas_referencia.get(empresa_id)
-        if atual is not None and atual.evento_em >= evento_em:
-            return False
-        self.empresas_referencia[empresa_id] = EmpresaReferencia(
-            empresa_id, razao_social, cnpj, compradora, ativa, evento_em)
-        return True
 
     # --- idempotência ---
     def marcar_evento_processado(self, event_id: str) -> bool:

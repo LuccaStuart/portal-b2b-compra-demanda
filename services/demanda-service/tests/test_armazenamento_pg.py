@@ -21,9 +21,7 @@ pytestmark = pytest.mark.skipif(not DSN, reason="DATABASE_URL_TESTE não definid
 SEGREDO = "segredo-de-teste-com-pelo-menos-32-bytes!"
 # Tabelas do Banco (public) e as nossas (schema demanda). Empresa, produto e categoria são
 # semeados pelo fixture, porque o Banco exige que existam (chaves estrangeiras).
-TABELAS = ("public.demanda, demanda.detalhe, demanda.outbox, demanda.processed_events, "
-           "demanda.ocorrencia, demanda.produto_excluido, demanda.produto_referencia, "
-           "demanda.empresa_referencia")
+TABELAS = "public.demanda, demanda.detalhe, demanda.outbox, demanda.processed_events, demanda.ocorrencia"
 EMPRESA_ID = "11111111-1111-1111-1111-111111111111"
 PRODUTO_ID = "22222222-2222-2222-2222-222222222222"
 CATEGORIA_ID = "33333333-3333-3333-3333-333333333333"
@@ -45,11 +43,17 @@ def limpar_banco(monkeypatch):
         con.execute(f"TRUNCATE {TABELAS} CASCADE")
         con.execute("INSERT INTO public.categoria_produto (id, nome) VALUES (%s, 'Teste') "
                     "ON CONFLICT DO NOTHING", (CATEGORIA_ID,))
-        con.execute("INSERT INTO public.produto (id, categoria_id, nome) VALUES (%s, %s, 'Produto teste') "
-                    "ON CONFLICT DO NOTHING", (PRODUTO_ID, CATEGORIA_ID))
+        con.execute("INSERT INTO public.produto (id, categoria_id, nome, unidade_medida) "
+                    "VALUES (%s, %s, 'Produto teste', 'L') ON CONFLICT DO NOTHING", (PRODUTO_ID, CATEGORIA_ID))
+        con.execute("UPDATE public.produto SET ativo = true, unidade_medida = 'L' WHERE id = %s", (PRODUTO_ID,))
         con.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) "
                     "VALUES (%s, 'Empresa teste', '00000000000191', 'teste@empresa.local', 'hash') "
                     "ON CONFLICT DO NOTHING", (EMPRESA_ID,))
+        con.execute("INSERT INTO public.perfil (id, nome) VALUES (gen_random_uuid(), 'COMPRADOR') "
+                    "ON CONFLICT (nome) DO NOTHING")
+        con.execute("INSERT INTO public.empresa_perfil (empresa_id, perfil_id) "
+                    "SELECT %s, id FROM public.perfil WHERE nome = 'COMPRADOR' ON CONFLICT DO NOTHING",
+                    (EMPRESA_ID,))
     original = app.state.armazenamento
     yield
     app.state.armazenamento = original  # não vaza o Postgres para os outros testes
@@ -115,34 +119,41 @@ def test_outbox_gravada_na_mesma_transacao_e_marcada_como_enviada(replicas):
 
 def test_ocorrencia_unica_por_slot(replicas):
     r1, r2 = replicas
-    assert r1.registrar_ocorrencia(DEM1, 0) is True
-    assert r2.registrar_ocorrencia(DEM1, 0) is False  # a outra réplica não gera de novo
+    registrar_demanda(r1, demanda(DEM1, recorrente=True), T0, "c")  # slot 0 já gerado
+    assert r1.registrar_ocorrencia(DEM1, 1) is True
+    assert r2.registrar_ocorrencia(DEM1, 1) is False
+    assert r2.registrar_ocorrencia(DEM1, 0) is False  # slot 0 já existe
+
+
+def _sql(comando, *params):
+    import psycopg
+    with psycopg.connect(DSN, autocommit=True) as con:
+        con.execute(comando, params)
 
 
 def test_produto_excluido_recusa_nova_demanda(replicas):
+    """Quem exclui é o dono: public.produto.ativo = false. A outra réplica enxerga."""
     r1, r2 = replicas
-    r1.marcar_produto_excluido(PRODUTO_ID, T0)
-    with pytest.raises(ProdutoIndisponivel):
-        registrar_demanda(r2, demanda(DEM9, produto_id=PRODUTO_ID), T0, "c")
-
-
-def test_produto_referencia_ordenada_e_unidade_validada(replicas):
-    """Issue #14: cópia local alimentada por evento, com descarte de evento mais antigo."""
-    from datetime import timedelta
-    from demanda.demandas import UnidadeIncompativel
-    r1, r2 = replicas
-    assert r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "KG", T0) is True
-    assert r2.salvar_produto_referencia(PRODUTO_ID, "Diesel", "TON", T0 - timedelta(hours=1)) is False
-    assert r2.unidade_do_produto(PRODUTO_ID) == "KG"
-    with pytest.raises(UnidadeIncompativel):
-        registrar_demanda(r2, demanda(DEM1), T0, "c")  # demanda de teste é em L
-
-
-def test_produto_excluido_desativa_referencia(replicas):
-    r1, r2 = replicas
-    r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "L", T0)
-    r1.marcar_produto_excluido(PRODUTO_ID, T0)
+    _sql("UPDATE public.produto SET ativo = false WHERE id = %s", PRODUTO_ID)
     assert r2.produto_disponivel(PRODUTO_ID) is False
+    with pytest.raises(ProdutoIndisponivel):
+        registrar_demanda(r1, demanda(DEM9, produto_id=PRODUTO_ID), T0, "c")
+
+
+def test_unidade_diferente_da_do_produto_e_recusada(replicas):
+    from demanda.demandas import UnidadeIncompativel
+    r1, _ = replicas
+    with pytest.raises(UnidadeIncompativel):
+        registrar_demanda(r1, replace(demanda(DEM9), unidade="KG"), T0, "c")  # produto é em L
+    assert r1.obter_demanda(DEM9) is None
+
+
+def test_comprador_sem_perfil_comprador_e_recusado(replicas):
+    from demanda.demandas import DemandaInvalida
+    r1, _ = replicas
+    _sql("DELETE FROM public.empresa_perfil WHERE empresa_id = %s", EMPRESA_ID)
+    with pytest.raises(DemandaInvalida):
+        registrar_demanda(r1, demanda(DEM9), T0, "c")
 
 
 def test_frequencia_em_segundos_persiste(replicas):
@@ -152,14 +163,16 @@ def test_frequencia_em_segundos_persiste(replicas):
     registrar_demanda(r1, d, T0, "c")
     lida = r2.obter_demanda(DEM1)
     assert lida.frequencia_segundos == 10 and lida.frequencia is None
+    assert lida.proximo_slot == 1
 
 
-def test_empresa_referencia_ordenada(replicas):
-    from datetime import timedelta
+def test_frequencia_conhecida_volta_como_enum(replicas):
+    """Semanal gravada como 604800 s volta como SEMANAL; o calendário continua o mesmo."""
+    from demanda.dominio import Frequencia
     r1, r2 = replicas
-    assert r1.salvar_empresa_referencia(EMPRESA_ID, "Empresa", "00000000000191", True, True, T0) is True
-    assert r2.salvar_empresa_referencia(EMPRESA_ID, "Velha", None, False, False,
-                                        T0 - timedelta(hours=1)) is False
+    registrar_demanda(r1, demanda(DEM1, recorrente=True), T0, "c")
+    lida = r2.obter_demanda(DEM1)
+    assert lida.frequencia is Frequencia.SEMANAL and lida.frequencia_segundos is None
 
 
 class ProdutorFalso:

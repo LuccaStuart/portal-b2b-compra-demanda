@@ -1,4 +1,4 @@
-"""Consumo Kafka: empresa_cadastrada e eventos de produto, com retry e Dead Letter Topic.
+"""Consumo Kafka: produto_excluido, com retry e Dead Letter Topic.
 
 - Retry (CT-E05): falha no processamento -> novas tentativas depois de 1 s, 2 s e 4 s.
 - DLT (CT-E06): se ainda falhar, a mensagem vai para `demanda.dlt` com cabeçalhos do erro e o
@@ -20,9 +20,7 @@ from typing import Awaitable, Callable
 
 from . import telemetria
 from .armazenamento import ArmazenamentoMemoria
-from .empresas import TOPICO_EMPRESA_CADASTRADA, tratar_empresa_cadastrada
-from .produtos import (TOPICO_PRODUTO_ATUALIZADO, TOPICO_PRODUTO_CADASTRADO, TOPICO_PRODUTO_EXCLUIDO,
-                       EventoInvalido, tratar_produto_cadastrado, tratar_produto_excluido)
+from .produtos import TOPICO_PRODUTO_EXCLUIDO, EventoInvalido, tratar_produto_excluido
 
 log = logging.getLogger(__name__)
 
@@ -32,8 +30,7 @@ ERROS_NAO_REPETIVEIS = (ValueError, EventoInvalido)  # JSONDecodeError e Unicode
 
 
 def topicos_consumidos() -> tuple[str, ...]:
-    return (TOPICO_EMPRESA_CADASTRADA, TOPICO_PRODUTO_CADASTRADO, TOPICO_PRODUTO_ATUALIZADO,
-            TOPICO_PRODUTO_EXCLUIDO)
+    return (TOPICO_PRODUTO_EXCLUIDO,)
 
 
 def tratar_mensagem(arm: ArmazenamentoMemoria, topico: str, valor: bytes, headers=None) -> None:
@@ -48,10 +45,6 @@ def tratar_mensagem(arm: ArmazenamentoMemoria, topico: str, valor: bytes, header
     with telemetria.span_kafka(f"kafka.consume {topico}", traceparent, produtor=False):
         if topico == TOPICO_PRODUTO_EXCLUIDO:
             tratar_produto_excluido(arm, evento, datetime.now(timezone.utc))
-        elif topico in (TOPICO_PRODUTO_CADASTRADO, TOPICO_PRODUTO_ATUALIZADO):
-            tratar_produto_cadastrado(arm, evento)
-        elif topico == TOPICO_EMPRESA_CADASTRADA:
-            tratar_empresa_cadastrada(arm, evento)
         else:
             raise EventoInvalido(f"tópico {topico} não tratado")
 

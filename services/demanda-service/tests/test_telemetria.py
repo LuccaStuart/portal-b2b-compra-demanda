@@ -81,11 +81,11 @@ def test_consumidor_continua_o_trace_do_header(spans):
     from demanda.consumidor import tratar_mensagem
 
     traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
-    evento = {"eventId": "e1", "eventType": "produto_cadastrado", "timestamp": "2026-11-12T10:00:00Z",
+    evento = {"eventId": "e1", "eventType": "produto_excluido", "timestamp": "2026-11-12T10:00:00Z",
               "aggregateId": "prod-1", "payload": {"produtoId": "prod-1"}}
-    tratar_mensagem(ArmazenamentoMemoria(), "produto_cadastrado", json.dumps(evento).encode(),
+    tratar_mensagem(ArmazenamentoMemoria(), "produto_excluido", json.dumps(evento).encode(),
                     [("traceparent", traceparent.encode())])
-    consumo = [s for s in spans.get_finished_spans() if s.name == "kafka.consume produto_cadastrado"][-1]
+    consumo = [s for s in spans.get_finished_spans() if s.name == "kafka.consume produto_excluido"][-1]
     assert f"{consumo.context.trace_id:032x}" == "0af7651916cd43dd8448eb211c80319c"
     assert f"{consumo.parent.span_id:016x}" == "b7ad6b7169203331"
 
@@ -93,11 +93,11 @@ def test_consumidor_continua_o_trace_do_header(spans):
 def test_consumidor_usa_traceparent_do_envelope_sem_header(spans):
     from demanda.consumidor import tratar_mensagem
 
-    evento = {"eventId": "e2", "eventType": "produto_cadastrado", "timestamp": "2026-11-12T10:00:00Z",
+    evento = {"eventId": "e2", "eventType": "produto_excluido", "timestamp": "2026-11-12T10:00:00Z",
               "aggregateId": "prod-2", "payload": {"produtoId": "prod-2"},
               "traceparent": "00-1af7651916cd43dd8448eb211c80319c-c7ad6b7169203331-01"}
-    tratar_mensagem(ArmazenamentoMemoria(), "produto_cadastrado", json.dumps(evento).encode())
-    consumo = [s for s in spans.get_finished_spans() if s.name == "kafka.consume produto_cadastrado"][-1]
+    tratar_mensagem(ArmazenamentoMemoria(), "produto_excluido", json.dumps(evento).encode())
+    consumo = [s for s in spans.get_finished_spans() if s.name == "kafka.consume produto_excluido"][-1]
     assert f"{consumo.context.trace_id:032x}" == "1af7651916cd43dd8448eb211c80319c"
 
 

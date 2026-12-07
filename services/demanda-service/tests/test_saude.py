@@ -29,7 +29,8 @@ def _ready_com(monkeypatch, banco_ok: bool, kafka: str | None = None):
         monkeypatch.setenv("KAFKA_BOOTSTRAP", kafka)
     else:
         monkeypatch.delenv("KAFKA_BOOTSTRAP", raising=False)
-    monkeypatch.setattr(m.app.state, "armazenamento", type("A", (), {"ping": lambda self: banco_ok})())
+    monkeypatch.setattr(m.app.state, "armazenamento", type("A", (), {"ping": lambda self: banco_ok})(),
+                        raising=False)
     c = TestClient(m.app)
     return c.get("/health/ready"), c.get("/health")
 
@@ -51,7 +52,8 @@ def test_health_live_responde_200_mesmo_com_dependencias_fora(monkeypatch):
     """Exigida pelo kit (GUIA-DEPLOY-GRUPOS). Liveness não depende de banco nem de Kafka."""
     import demanda.main as m
     monkeypatch.setenv("KAFKA_BOOTSTRAP", "127.0.0.1:1")
-    monkeypatch.setattr(m.app.state, "armazenamento", type("A", (), {"ping": lambda self: False})())
+    monkeypatch.setattr(m.app.state, "armazenamento", type("A", (), {"ping": lambda self: False})(),
+                        raising=False)
     c = TestClient(m.app)
     r = c.get("/health/live")
     assert r.status_code == 200
