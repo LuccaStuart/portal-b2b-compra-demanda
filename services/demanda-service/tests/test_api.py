@@ -344,3 +344,28 @@ def test_ordenacao_com_nulos_no_fim(c):
 @pytest.mark.parametrize("sort", ["senha,asc", "quantidade,cima", "quantidade,asc,extra", ""])
 def test_ordenacao_invalida_422(c, sort):
     assert_problema(c.get(f"{URL}?sort={sort}", headers=auth()), 422)
+
+
+def test_erro_500_devolve_correlation_id_e_loga_com_ele(arm, monkeypatch, caplog):
+    """Issue #38: o 500 da AWS saía sem correlationId, e o log do erro também, sem como achar no
+    CloudWatch. Simula o banco falhando no GET (como a coluna inexistente no RDS)."""
+    def falha(_empresa_id):
+        raise RuntimeError('column x.unidade does not exist')
+    monkeypatch.setattr(arm, "listar_demandas_do_comprador", falha)
+    c = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="demanda.problemas"):
+        r = c.get(URL, headers=auth(**{"X-Correlation-ID": "qa-38-abc"}))
+    assert r.status_code == 500
+    assert r.headers["content-type"].startswith(PROBLEMA)
+    assert r.json()["correlationId"] == "qa-38-abc"
+    assert r.json()["detail"] == "Erro interno"  # sem vazar a mensagem do banco
+    assert r.headers["x-correlation-id"] == "qa-38-abc"
+    erros = [x for x in caplog.records if x.levelno == logging.ERROR]
+    assert erros and erros[0].correlation_id == "qa-38-abc" and erros[0].exc_info
+
+
+def test_erro_500_sem_cabecalho_gera_correlation_id(arm, monkeypatch):
+    monkeypatch.setattr(arm, "listar_demandas_do_comprador", lambda _e: 1 / 0)
+    r = TestClient(app, raise_server_exceptions=False).get(URL, headers=auth())
+    assert r.status_code == 500
+    assert r.json()["correlationId"] and r.json()["correlationId"] == r.headers["x-correlation-id"]

@@ -62,7 +62,15 @@ async def correlacao_e_metricas(request: Request, call_next):
     inicio = time.perf_counter()
     status = 500
     try:
-        resposta = await call_next(request)
+        try:
+            resposta = await call_next(request)
+        except Exception:
+            # Erro inesperado tratado aqui, ainda com o correlation_id da requisição: assim ele
+            # sai no corpo, no cabeçalho e no log do CloudWatch (issue #38). O handler genérico
+            # do FastAPI roda fora deste middleware, quando o id já foi descartado.
+            logging.getLogger("demanda.problemas").exception(
+                "erro não tratado em %s %s", request.method, request.url.path)
+            resposta = problemas.problema(request, 500, "Erro interno")
         status = resposta.status_code
         telemetria.nomear_span_http(request.method, metricas.rota_de(request))
         resposta.headers[correlacao.CABECALHO] = cid

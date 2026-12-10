@@ -1,6 +1,8 @@
 """Testes contra PostgreSQL real. Rodam só com DATABASE_URL_TESTE apontando para um banco de teste
-com o DDL do Banco (01_estrutura.sql) e a migração 003 do demanda-service aplicados.
-Sem a variável, são pulados."""
+com o esquema oficial do grupo de Banco aplicado (zzMaverick/BDSD: 01_estrutura.sql,
+02_carga_perfis.sql e migrations/*.sql, incluindo a 007 do schema demanda).
+DATABASE_URL_TESTE deve usar o svc_demanda (só DML, como no RDS); DATABASE_URL_TESTE_ADMIN,
+um usuário que pode TRUNCATE, para limpar e semear. Sem DATABASE_URL_TESTE, são pulados."""
 import asyncio
 import os
 from dataclasses import replace
@@ -17,13 +19,14 @@ from demanda.publicador import publicar_pendentes
 from .helpers import T0, demanda as _demanda_base, token_teste
 
 DSN = os.getenv("DATABASE_URL_TESTE")
+# Limpeza e massa de teste com um usuário que pode TRUNCATE (o svc_demanda só tem DML, como no RDS).
+DSN_ADMIN = os.getenv("DATABASE_URL_TESTE_ADMIN") or DSN
 pytestmark = pytest.mark.skipif(not DSN, reason="DATABASE_URL_TESTE não definida")
 SEGREDO = "segredo-de-teste-com-pelo-menos-32-bytes!"
 # Tabelas do Banco (public) e as nossas (schema demanda). Empresa, produto e categoria são
 # semeados pelo fixture, porque o Banco exige que existam (chaves estrangeiras).
 TABELAS = ("public.demanda, demanda.detalhe, demanda.outbox, demanda.processed_events, "
-           "demanda.ocorrencia, demanda.produto_excluido, demanda.produto_referencia, "
-           "demanda.empresa_referencia")
+           "demanda.ocorrencia")
 EMPRESA_ID = "11111111-1111-1111-1111-111111111111"
 PRODUTO_ID = "22222222-2222-2222-2222-222222222222"
 CATEGORIA_ID = "33333333-3333-3333-3333-333333333333"
@@ -41,12 +44,14 @@ def demanda(demanda_id=DEM1, produto_id=PRODUTO_ID, recorrente=False):
 def limpar_banco(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", SEGREDO)
     import psycopg
-    with psycopg.connect(DSN, autocommit=True) as con:
+    with psycopg.connect(DSN_ADMIN, autocommit=True) as con:
         con.execute(f"TRUNCATE {TABELAS} CASCADE")
         con.execute("INSERT INTO public.categoria_produto (id, nome) VALUES (%s, 'Teste') "
                     "ON CONFLICT DO NOTHING", (CATEGORIA_ID,))
+        # Produto ativo e sem unidade (não restringe) no início de cada teste.
         con.execute("INSERT INTO public.produto (id, categoria_id, nome) VALUES (%s, %s, 'Produto teste') "
-                    "ON CONFLICT DO NOTHING", (PRODUTO_ID, CATEGORIA_ID))
+                    "ON CONFLICT (id) DO UPDATE SET ativo = TRUE, unidade_medida = NULL",
+                    (PRODUTO_ID, CATEGORIA_ID))
         con.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) "
                     "VALUES (%s, 'Empresa teste', '00000000000191', 'teste@empresa.local', 'hash') "
                     "ON CONFLICT DO NOTHING", (EMPRESA_ID,))
@@ -115,34 +120,55 @@ def test_outbox_gravada_na_mesma_transacao_e_marcada_como_enviada(replicas):
 
 def test_ocorrencia_unica_por_slot(replicas):
     r1, r2 = replicas
+    r1.salvar_demanda(demanda(DEM1, recorrente=True))  # ocorrencia tem FK para public.demanda
     assert r1.registrar_ocorrencia(DEM1, 0) is True
     assert r2.registrar_ocorrencia(DEM1, 0) is False  # a outra réplica não gera de novo
 
 
-def test_produto_excluido_recusa_nova_demanda(replicas):
-    r1, r2 = replicas
-    r1.marcar_produto_excluido(PRODUTO_ID, T0)
+def _produto(**campos):
+    """Simula o serviço de Produtos alterando public.produto (dono da tabela)."""
+    import psycopg
+    sets = ", ".join(f"{k} = %({k})s" for k in campos)
+    with psycopg.connect(DSN_ADMIN, autocommit=True) as con:
+        con.execute(f"UPDATE public.produto SET {sets} WHERE id = %(id)s", {**campos, "id": PRODUTO_ID})
+
+
+def test_produto_inativo_recusa_nova_demanda(replicas):
+    _, r2 = replicas
+    _produto(ativo=False)
     with pytest.raises(ProdutoIndisponivel):
         registrar_demanda(r2, demanda(DEM9, produto_id=PRODUTO_ID), T0, "c")
 
 
-def test_produto_referencia_ordenada_e_unidade_validada(replicas):
-    """Issue #14: cópia local alimentada por evento, com descarte de evento mais antigo."""
-    from datetime import timedelta
+def test_produto_inexistente_recusa_nova_demanda(replicas):
+    r1, _ = replicas
+    with pytest.raises(ProdutoIndisponivel):
+        registrar_demanda(r1, demanda(DEM9, produto_id="99999999-9999-9999-9999-999999999999"), T0, "c")
+
+
+def test_unidade_vem_de_public_produto(replicas):
+    """A unidade da demanda é a do produto (BDSD 007), com nomes por extenso normalizados."""
     from demanda.demandas import UnidadeIncompativel
     r1, r2 = replicas
-    assert r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "KG", T0) is True
-    assert r2.salvar_produto_referencia(PRODUTO_ID, "Diesel", "TON", T0 - timedelta(hours=1)) is False
+    _produto(unidade_medida="Quilograma")
     assert r2.unidade_do_produto(PRODUTO_ID) == "KG"
     with pytest.raises(UnidadeIncompativel):
         registrar_demanda(r2, demanda(DEM1), T0, "c")  # demanda de teste é em L
+    _produto(unidade_medida="Litro")
+    registrar_demanda(r1, demanda(DEM1), T0, "c")
+    assert r2.obter_demanda(DEM1).unidade == "L"
 
 
-def test_produto_excluido_desativa_referencia(replicas):
+def test_evento_produto_excluido_cancela_demandas_sem_gravar_em_produto(replicas):
+    from demanda.produtos import tratar_produto_excluido
     r1, r2 = replicas
-    r1.salvar_produto_referencia(PRODUTO_ID, "Diesel", "L", T0)
-    r1.marcar_produto_excluido(PRODUTO_ID, T0)
-    assert r2.produto_disponivel(PRODUTO_ID) is False
+    registrar_demanda(r1, demanda(DEM1), T0, "c")
+    evento = {"eventId": "evt-excl-1", "eventType": "produto_excluido", "aggregateId": PRODUTO_ID,
+              "timestamp": "2026-11-10T16:00:00Z", "payload": {"produtoId": PRODUTO_ID}}
+    assert tratar_produto_excluido(r2, evento, T0) == 1
+    assert r1.obter_demanda(DEM1).status is Status.CANCELADA
+    assert tratar_produto_excluido(r2, evento, T0) == 0  # repetido: idempotente
+    assert r1.produto_disponivel(PRODUTO_ID) is True  # public.produto é do grupo de Produtos
 
 
 def test_frequencia_em_segundos_persiste(replicas):
@@ -154,12 +180,37 @@ def test_frequencia_em_segundos_persiste(replicas):
     assert lida.frequencia_segundos == 10 and lida.frequencia is None
 
 
-def test_empresa_referencia_ordenada(replicas):
+def test_proximo_slot_calculado_das_ocorrencias(replicas):
+    """Sem coluna proximo_slot: sai do último slot em demanda.ocorrencia, sem rajada após parada."""
     from datetime import timedelta
+    from demanda.recorrencia import executar_ciclo
     r1, r2 = replicas
+    d = replace(demanda(DEM1, recorrente=True), frequencia=None, frequencia_segundos=10)
+    registrar_demanda(r1, d, T0, "c")  # gera o slot 0 na criação
+    assert r2.obter_demanda(DEM1).proximo_slot == 1
+    assert executar_ciclo(r2, T0 + timedelta(seconds=5)) == 0  # ainda não venceu
+    assert executar_ciclo(r2, T0 + timedelta(seconds=10)) == 1
+    assert r1.obter_demanda(DEM1).proximo_slot == 2
+    # Serviço parado ~55 s: gera UMA ocorrência (slot 2) e pula para o próximo slot futuro.
+    assert executar_ciclo(r1, T0 + timedelta(seconds=65)) == 1
+    assert r2.obter_demanda(DEM1).proximo_slot == 7
+    assert executar_ciclo(r2, T0 + timedelta(seconds=66)) == 0
+
+
+def test_cancelar_recorrente_para_o_agendador(replicas):
+    from datetime import timedelta
+    from demanda.demandas import cancelar_demanda
+    from demanda.recorrencia import executar_ciclo
+    r1, r2 = replicas
+    registrar_demanda(r1, demanda(DEM1, recorrente=True), T0, "c")  # semanal
+    cancelar_demanda(r1, DEM1, T0, "c")
+    assert r2.obter_demanda(DEM1).proximo_slot is None
+    assert executar_ciclo(r2, T0 + timedelta(days=30)) == 0
+
+
+def test_empresa_cadastrada_nao_precisa_de_copia_local(replicas):
+    r1, _ = replicas
     assert r1.salvar_empresa_referencia(EMPRESA_ID, "Empresa", "00000000000191", True, True, T0) is True
-    assert r2.salvar_empresa_referencia(EMPRESA_ID, "Velha", None, False, False,
-                                        T0 - timedelta(hours=1)) is False
 
 
 class ProdutorFalso:

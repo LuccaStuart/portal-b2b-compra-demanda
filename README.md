@@ -214,16 +214,19 @@ Regras:
 
 ---
 
-## 7. Modelo de dados (proposta)
+## 7. Modelo de dados
 
-Schema `demanda`, a ser combinado com o grupo de Banco de Dados.
+Esquema oficial do grupo de Banco ([`zzMaverick/BDSD`](https://github.com/zzMaverick/BDSD)); o serviço
+não cria tabelas. Detalhes em [`services/demanda-service/migracoes/README.md`](services/demanda-service/migracoes/README.md).
 
 | Tabela | Função |
 |---|---|
-| `demanda` | Dados da demanda: tipo, produto, quantidade, unidade, destino, prazo, preço máximo, frequência, status |
-| `produto_referencia` | Cópia local dos produtos, alimentada por `produto_cadastrado` / `produto_atualizado` (migração `004`) |
-| `outbox` | Eventos a publicar, gravados na mesma transação da demanda |
-| `processed_events` | `eventId` já processados, para idempotência |
+| `public.demanda` | Dados da demanda: tipo, comprador, produto, quantidade, prazo, preço máximo, frequência, status |
+| `demanda.detalhe` | Destino, usuário que criou, cancelamento e frequência em segundos |
+| `demanda.ocorrencia` | Ocorrências geradas da demanda recorrente; dela sai o próximo slot |
+| `demanda.outbox` | Eventos a publicar, gravados na mesma transação da demanda |
+| `demanda.processed_events` | `eventId` já processados, para idempotência |
+| `public.produto` | Lida para validar produto ativo e unidade (dono: Fornecimento e Produtos) |
 
 ---
 

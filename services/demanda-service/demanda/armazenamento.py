@@ -110,7 +110,7 @@ class ArmazenamentoMemoria:
                 and d.proximo_slot is not None
                 and instante_da_ocorrencia(d, d.proximo_slot) <= agora]
 
-    def registrar_ocorrencia(self, demanda_id: str, slot: int) -> bool:
+    def registrar_ocorrencia(self, demanda_id: str, slot: int, gerada_em: datetime | None = None) -> bool:
         """False se o slot já foi gerado (equivale à violação da chave única no banco)."""
         chave = (demanda_id, slot)
         if chave in self.ocorrencias:
