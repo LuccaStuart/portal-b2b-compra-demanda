@@ -44,7 +44,15 @@ async def laco_publicador(arm, bootstrap: str, intervalo_s: float = 1.0) -> None
 
     producer = AIOKafkaProducer(bootstrap_servers=bootstrap, acks="all", enable_idempotence=True,
                                 **opcoes_kafka())
-    await producer.start()
+    # Conecta com retry: se o broker ainda não estiver pronto quando o serviço sobe, tenta de
+    # novo em vez de deixar a tarefa morrer em silêncio (mesmo padrão do consumidor).
+    while True:
+        try:
+            await producer.start()
+            break
+        except Exception:
+            log.exception("falha ao conectar o publicador no Kafka; nova tentativa em 5 s")
+            await asyncio.sleep(5)
     try:
         while True:
             try:
