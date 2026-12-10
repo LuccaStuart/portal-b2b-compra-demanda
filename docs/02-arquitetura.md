@@ -16,12 +16,16 @@
 
 Token RS256 emitido pelo Identity, validado com a chave pública do JWKS (cache de 1 h). Escopo exigido: `active_scope = BUYER`; `view_mode` precisa ser `SINGLE`. A empresa vem da claim `tenant_id`.
 
-## Banco (schema `demanda`, a combinar com o grupo de Banco de Dados)
+## Banco (esquema oficial do grupo de Banco, [zzMaverick/BDSD](https://github.com/zzMaverick/BDSD))
 
-- `demanda`: dados da demanda (tipo, produto, quantidade, destino, prazo, preço máximo, frequência, status)
-- `produto_referencia`: cópia local dos produtos, alimentada por `produto_cadastrado`
-- `outbox`: eventos a publicar, gravados na mesma transação da demanda
-- `processed_events`: `eventId` já processados (idempotência)
+- `public.demanda`: dados da demanda (tipo, produto, quantidade, prazo, preço máximo, frequência, status)
+- `public.produto`: só leitura, para validar produto ativo e unidade
+- `demanda.detalhe`: destino, usuário que criou, cancelamento, frequência em segundos
+- `demanda.ocorrencia`: ocorrências da demanda recorrente
+- `demanda.outbox`: eventos a publicar, gravados na mesma transação da demanda
+- `demanda.processed_events`: `eventId` já processados (idempotência)
+
+Sem cópia local de produtos ou empresas. Detalhes em [`services/demanda-service/migracoes/README.md`](../services/demanda-service/migracoes/README.md).
 
 ## Padrões da turma a seguir
 

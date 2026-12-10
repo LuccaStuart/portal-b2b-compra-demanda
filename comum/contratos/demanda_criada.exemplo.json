@@ -5,11 +5,11 @@
   "timestamp": "2026-11-10T15:00:00.000Z",
   "source": "demanda-service",
   "correlationId": "e5f4d3c2b1a09f8e7d6c5b4a39281706",
-  "aggregateId": "dem-120",
+  "aggregateId": "3f6c2a91-8b4e-4d7a-9c15-2e8f0b6d4a73",
   "payload": {
-    "demandaId": "dem-120",
-    "compradorId": "emp-12",
-    "produtoId": "prod-1",
+    "demandaId": "3f6c2a91-8b4e-4d7a-9c15-2e8f0b6d4a73",
+    "compradorId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21",
+    "produtoId": "c7a4f2e8-9d1b-4e6a-8f3c-5b2d0e9a7c14",
     "unidade": "L",
     "quantidade": 5000,
     "precoMaximo": 4.8,
@@ -22,8 +22,8 @@
     "frequencia": null,
     "frequenciaSegundos": null,
     "criadoPor": {
-      "empresaId": "emp-12",
-      "usuarioId": "usr-3"
+      "empresaId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21",
+      "usuarioId": "e2b8d6a1-7c4f-4a9e-b5d3-1f0c8e6a2b97"
     },
     "criadoEm": "2026-11-10T15:00:00.000Z"
   }
