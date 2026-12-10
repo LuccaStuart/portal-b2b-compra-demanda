@@ -5,15 +5,15 @@
   "timestamp": "2026-11-21T14:30:00.000Z",
   "source": "demanda-service",
   "correlationId": "f0e1d2c3b4a596877869504132211a0b",
-  "aggregateId": "dem-130",
+  "aggregateId": "8a2d5e17-4c9b-4f3e-a6d1-7b0c9e2f5a48",
   "payload": {
-    "demandaId": "dem-130",
-    "compradorId": "emp-12",
+    "demandaId": "8a2d5e17-4c9b-4f3e-a6d1-7b0c9e2f5a48",
+    "compradorId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21",
     "motivo": "Compra cancelada pelo comprador",
     "canceladoEm": "2026-11-21T14:30:00.000Z",
     "canceladoPor": {
-      "empresaId": "emp-12",
-      "usuarioId": "usr-3"
+      "empresaId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21",
+      "usuarioId": "e2b8d6a1-7c4f-4a9e-b5d3-1f0c8e6a2b97"
     }
   }
 }

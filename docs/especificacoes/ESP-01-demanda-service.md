@@ -85,15 +85,21 @@ saúde e métricas.
 
 ### RF-05 · Consumo de `produto_cadastrado` / `produto_atualizado`
 
+> Em produção (Postgres) não há cópia local: produto e unidade são lidos de `public.produto`, e o evento só é
+> marcado como processado. Os critérios abaixo valem para o armazenamento em memória, usado nos testes.
+
 | # | Critério de aceite | Teste |
 |---|---|---|
 | 1 | O evento grava/atualiza `demanda.produto_referencia` (nome, unidade, ativo) | `test_produto_cadastrado.py::test_preenche_produto_referencia` |
 | 2 | Evento repetido (mesmo `eventId`) é ignorado | `test_produto_cadastrado.py::test_evento_repetido_ignorado` |
-| 3 | Evento mais antigo que o último aplicado é descartado | `test_produto_cadastrado.py::test_atualizacao_mais_nova_aplica_e_mais_antiga_descarta`, **[PG]** `test_armazenamento_pg.py::test_produto_referencia_ordenada_e_unidade_validada` |
+| 3 | Evento mais antigo que o último aplicado é descartado | `test_produto_cadastrado.py::test_atualizacao_mais_nova_aplica_e_mais_antiga_descarta`, **[PG]** `test_armazenamento_pg.py::test_unidade_vem_de_public_produto` |
 | 4 | Produto excluído não volta a ficar ativo por um cadastrado atrasado | `test_produto_cadastrado.py::test_produto_excluido_desativa_e_cadastrado_atrasado_nao_reativa` |
 | 5 | Mensagem malformada é recusada sem efeito | `test_produto_cadastrado.py::test_evento_malformado_recusado` |
 
 ### RF-05b · Consumo de `empresa_cadastrada` (Identity)
+
+> Em produção (Postgres) a empresa fica em `public.empresa`, gravada pelo Identity (BDSD, migrations 015 e 016);
+> o evento só é marcado como processado. Os critérios abaixo valem para o armazenamento em memória.
 
 | # | Critério de aceite | Teste |
 |---|---|---|

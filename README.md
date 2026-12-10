@@ -37,12 +37,12 @@ entre oferta e demanda.
 | Ambiente Docker (Postgres, Redpanda, serviço) | Esqueleto, valores provisórios |
 | API de demandas (criar, listar, consultar, cancelar) | Pronta e testada, com JWT RS256 do Identity (JWKS), paginação, erros RFC 7807, `/metrics` e `X-Correlation-Id` |
 | Persistência em Postgres e publicação com outbox | Pronta: demanda e evento na mesma transação; publicador envia ao Kafka; réplicas compartilham o banco |
-| Consumo de `produto_cadastrado` / `produto_atualizado` | Pronto: alimenta `produto_referencia`, valida produto e unidade, descarta evento repetido ou mais antigo |
+| Consumo de `produto_cadastrado` / `produto_atualizado` | Pronto: evento marcado como processado; produto e unidade são validados direto em `public.produto` (esquema oficial do BDSD) |
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Pronto (Postgres e memória); tópico configurável por `TOPICO_PRODUTO_EXCLUIDO` |
 | Demanda recorrente (agendador + `demanda_recorrente_gerada`) | Pronta: 1ª ocorrência na criação, UUID por ocorrência, parada no cancelamento, ligada à API, ao Postgres e à outbox |
 | Idempotência, retry e DLT | Prontos: `processed_events`, retry após 1 s/2 s/4 s e envio ao `demanda.dlt` |
 | Recorrência em segundos (RF-05.2) | Pronta: `frequenciaSegundos` (ex.: 10) e agendador a cada 1 s |
-| Consumo de `empresa_cadastrada` | Pronto: cópia local em `empresa_referencia` |
+| Consumo de `empresa_cadastrada` | Pronto: evento marcado como processado; a empresa fica em `public.empresa`, gravada pelo Identity |
 | Observabilidade | Logs JSON com `correlationId`, `/metrics` no padrão do kit, OpenTelemetry → X-Ray e `traceparent` nos eventos Kafka |
 | Deploy | Workflow do kit: Trivy (0 CRITICAL) antes do ECR e rolling update app1 → app2 |
 | Prontidão (`/health/ready`) | 503 `DEPENDENCIA_INDISPONIVEL` com Postgres ou Kafka fora |
@@ -147,8 +147,8 @@ Todos os eventos usam um envelope comum e a chave da mensagem é o `aggregateId`
 
 | Evento | Origem | Uso |
 |---|---|---|
-| `empresa_cadastrada` | Autenticação | Cópia local de empresas (`empresa_referencia`) |
-| `produto_cadastrado`, `produto_atualizado` | Fornecimento e Produtos | Cópia local de produtos (`produto_referencia`) para validar produto e unidade |
+| `empresa_cadastrada` | Autenticação | Marcado como processado; a empresa fica em `public.empresa` (gravada pelo Identity) |
+| `produto_cadastrado`, `produto_atualizado` | Fornecimento e Produtos | Marcados como processados; produto e unidade são lidos de `public.produto` |
 | `produto_excluido` | Fornecimento e Produtos | Cancela as demandas do produto e recusa novas |
 
 Mensagem que falha é tentada de novo após 1 s, 2 s e 4 s; depois vai para `demanda.dlt` com os
@@ -164,11 +164,11 @@ cabeçalhos do erro. `estoque_atualizado` e `pedido_atualizado` não são consum
   "timestamp": "2026-11-10T15:00:00.000Z",
   "source": "demanda-service",
   "correlationId": "e5f4d3c2b1a09f8e7d6c5b4a39281706",
-  "aggregateId": "dem-120",
+  "aggregateId": "3f6c2a91-8b4e-4d7a-9c15-2e8f0b6d4a73",
   "payload": {
-    "demandaId": "dem-120",
-    "compradorId": "emp-12",
-    "produtoId": "prod-1",
+    "demandaId": "3f6c2a91-8b4e-4d7a-9c15-2e8f0b6d4a73",
+    "compradorId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21",
+    "produtoId": "c7a4f2e8-9d1b-4e6a-8f3c-5b2d0e9a7c14",
     "unidade": "L",
     "quantidade": 5000,
     "precoMaximo": 4.80,
@@ -176,7 +176,7 @@ cabeçalhos do erro. `estoque_atualizado` e `pedido_atualizado` não são consum
     "prazoDesejado": "2026-11-30T23:59:59Z",
     "tipo": "UNICA",
     "frequencia": null,
-    "criadoPor": { "empresaId": "emp-12", "usuarioId": "usr-3" },
+    "criadoPor": { "empresaId": "5b1e9c44-2f7a-4d8e-b3c6-0a9d8e7f6c21", "usuarioId": "e2b8d6a1-7c4f-4a9e-b5d3-1f0c8e6a2b97" },
     "criadoEm": "2026-11-10T15:00:00.000Z"
   }
 }

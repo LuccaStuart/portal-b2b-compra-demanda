@@ -48,8 +48,8 @@ Regras:
 
 | Evento | Origem | Uso |
 |---|---|---|
-| `produto_cadastrado` | Fornecimento e Produtos | Preencher `produto_referencia` (contrato v2.6 revisado e aprovado) |
-| `produto_atualizado`, `produto_excluido` | Fornecimento e Produtos | Manter `produto_referencia` sincronizada e cancelar demandas de produto excluído (contrato v2.6 aprovado; aguardando criação dos tópicos pela Infraestrutura) |
+| `produto_cadastrado` | Fornecimento e Produtos | Marcar como processado; o produto é lido de `public.produto` (contrato v2.6 revisado e aprovado) |
+| `produto_atualizado`, `produto_excluido` | Fornecimento e Produtos | `produto_atualizado`: marcar como processado. `produto_excluido`: cancelar as demandas do produto (contrato v2.6 aprovado) |
 | `pedido_atualizado` | Pedidos | A confirmar, só se formos mostrar status de compra |
 
 ### Decisões registradas sobre eventos de Fornecimento e Produtos (contrato v2.6)
