@@ -28,7 +28,7 @@ def gerar_ocorrencia(arm: ArmazenamentoMemoria, d: Demanda, slot: int, agora: da
     """Grava a ocorrência, avança o modelo e põe o evento na outbox. Chame dentro de transação."""
     if d.tipo is not Tipo.RECORRENTE or d.status is not Status.ATIVA:
         return False
-    if not arm.registrar_ocorrencia(d.demanda_id, slot):
+    if not arm.registrar_ocorrencia(d.demanda_id, slot, agora):
         return False  # slot já gerado
     proximo = slot + 1
     while instante_da_ocorrencia(d, proximo) <= agora:

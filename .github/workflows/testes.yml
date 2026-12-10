@@ -33,10 +33,13 @@ jobs:
         with:
           repository: zzMaverick/BDSD
           path: bdsd
-      - name: Aplicar o DDL do Banco e as migrações do schema demanda
+      # Mesmo esquema do RDS: DDL + migrações oficiais do BDSD (o schema demanda é a 007).
+      # O serviço não tem migrações próprias; testar contra elas escondia o erro 500 da AWS.
+      - name: Aplicar o esquema oficial do Banco (BDSD)
         run: |
           psql -X -v ON_ERROR_STOP=1 -f bdsd/01_estrutura.sql
-          for f in services/demanda-service/migracoes/0*.sql; do
+          psql -X -v ON_ERROR_STOP=1 -f bdsd/02_carga_perfis.sql
+          for f in $(ls bdsd/migrations/*.sql | sort); do
             echo "==> $f"
             psql -X -v ON_ERROR_STOP=1 -f "$f"
           done

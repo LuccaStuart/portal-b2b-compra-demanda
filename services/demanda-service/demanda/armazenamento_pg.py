@@ -5,6 +5,16 @@
   ocorrência nem cancelam a mesma demanda ao mesmo tempo.
 - A outbox é gravada na mesma transação da demanda; o publicador (publicador.py) envia ao Kafka.
 
+Segue o esquema oficial do grupo de Banco (zzMaverick/BDSD, migration 007), sem tabelas extras:
+- `demanda.detalhe` guarda só destino, usuário criador, cancelamento e frequência em segundos.
+- A unidade da demanda é `public.produto.unidade_medida`; a empresa criadora é
+  `public.demanda.comprador_id`.
+- O próximo slot da recorrência é calculado de `demanda.ocorrencia` (último slot e quando saiu).
+- Produto disponível e unidade vêm de `public.produto` (dono: Fornecimento e Produtos), e empresa
+  de `public.empresa` (dono: Identity). Não há cópia local: os eventos produto_* e
+  empresa_cadastrada só marcam o eventId como processado e, no caso de produto_excluido,
+  cancelam as demandas.
+
 Pool de conexões limitado a 5 por réplica (regra do kit, RNF-10).
 """
 from __future__ import annotations
@@ -22,11 +32,20 @@ from .armazenamento import SaidaOutbox
 from .dominio import Demanda, Frequencia, Status, Tipo, instante_da_ocorrencia
 
 # Tabela de negócio do Banco (public.demanda) + detalhes nossos (demanda.detalhe), pelo mesmo id.
-_COLUNAS = ("d.id, d.tipo_demanda, d.comprador_id, d.produto_id, x.unidade, d.quantidade_desejada, "
+# Unidade vem do produto; último slot gerado e quando, da tabela de ocorrências.
+_COLUNAS = ("d.id, d.tipo_demanda, d.comprador_id, d.produto_id, p.unidade_medida, d.quantidade_desejada, "
             "d.preco_maximo, x.cidade, x.uf, d.data_limite, d.frequencia, d.status, d.data_criacao, "
-            "x.criado_por_empresa, x.criado_por_usuario, x.proximo_slot, x.cancelada_em, "
-            "x.frequencia_segundos")
-_FROM = "FROM public.demanda d JOIN demanda.detalhe x ON x.demanda_id = d.id"
+            "x.criado_por_usuario, x.cancelada_em, x.frequencia_segundos, o.slot, o.gerada_em")
+_FROM = ("FROM public.demanda d JOIN demanda.detalhe x ON x.demanda_id = d.id "
+         "LEFT JOIN public.produto p ON p.id = d.produto_id "
+         "LEFT JOIN LATERAL (SELECT slot, gerada_em FROM demanda.ocorrencia "
+         "WHERE demanda_id = d.id ORDER BY slot DESC LIMIT 1) o ON TRUE")
+# Unidades aceitas pela API e os nomes por extenso que o cadastro de produto pode usar.
+_UNIDADES = {"KG": "KG", "QUILO": "KG", "QUILOS": "KG", "QUILOGRAMA": "KG", "QUILOGRAMAS": "KG",
+             "KILO": "KG", "KILOS": "KG", "TON": "TON", "T": "TON", "TONELADA": "TON",
+             "TONELADAS": "TON", "UN": "UN", "UND": "UN", "UNID": "UN", "UNIDADE": "UN",
+             "UNIDADES": "UN", "CX": "CX", "CAIXA": "CX", "CAIXAS": "CX", "L": "L", "LT": "L",
+             "LITRO": "L", "LITROS": "L"}
 TIMEOUT_PING_S = 3.0
 
 
@@ -36,6 +55,35 @@ def _uuid_ou_none(valor: str):
         return str(uuid.UUID(str(valor)))
     except (ValueError, TypeError, AttributeError):
         return None
+
+
+def normalizar_unidade(valor) -> str | None:
+    """Unidade de `public.produto.unidade_medida` no formato da API, ou None se não reconhecida."""
+    if not isinstance(valor, str):
+        return None
+    return _UNIDADES.get(valor.strip().upper())
+
+
+def proximo_slot_calculado(d: Demanda, ultimo_slot: int | None, gerado_em: datetime | None) -> int | None:
+    """Próximo slot a gerar, pela mesma regra de `recorrencia.gerar_ocorrencia`.
+
+    Sem ocorrência ainda: slot 0. Depois: o primeiro slot após o último cujo instante é
+    posterior ao momento em que o último foi gerado (pula slots atrasados, sem rajada).
+    Demanda única ou não ativa: None (nada a gerar).
+    """
+    if d.tipo is not Tipo.RECORRENTE or d.status is not Status.ATIVA:
+        return None
+    if ultimo_slot is None:
+        return 0
+    proximo = ultimo_slot + 1
+    if gerado_em is None:
+        return proximo
+    if d.frequencia_segundos:  # conta direta: evita laço longo com frequência de segundos
+        decorridos = (gerado_em - d.criado_em).total_seconds()
+        return max(proximo, int(decorridos // d.frequencia_segundos) + 1)
+    while instante_da_ocorrencia(d, proximo) <= gerado_em:
+        proximo += 1
+    return proximo
 
 
 def _data_para_datetime(valor):
@@ -98,18 +146,21 @@ class ArmazenamentoPostgres:
     @staticmethod
     def _para_demanda(r) -> Demanda:
         (demanda_id, tipo, comprador_id, produto_id, unidade, quantidade, preco_maximo, cidade, uf,
-         prazo, frequencia, status, criado_em, criado_empresa, criado_usuario, proximo_slot,
-         cancelada_em, frequencia_segundos) = r
-        return Demanda(
+         prazo, frequencia, status, criado_em, criado_usuario, cancelada_em, frequencia_segundos,
+         ultimo_slot, gerado_em) = r
+        d = Demanda(
             demanda_id=str(demanda_id), comprador_id=str(comprador_id), produto_id=str(produto_id),
-            unidade=unidade,
+            # Produto sem unidade reconhecida: devolve o texto do cadastro (ou "UN" se vazio).
+            unidade=normalizar_unidade(unidade) or (unidade.strip() if unidade and unidade.strip() else "UN"),
             quantidade=Decimal(quantidade), destino={"cidade": cidade, "uf": uf},
-            tipo=Tipo(tipo), criado_por={"empresaId": criado_empresa, "usuarioId": criado_usuario},
+            tipo=Tipo(tipo), criado_por={"empresaId": str(comprador_id), "usuarioId": criado_usuario},
             criado_em=criado_em, preco_maximo=Decimal(preco_maximo) if preco_maximo is not None else None,
             prazo_desejado=_data_para_datetime(prazo), frequencia=Frequencia(frequencia) if frequencia else None,
-            status=Status(status), proximo_slot=proximo_slot, cancelada_em=cancelada_em,
+            status=Status(status), cancelada_em=cancelada_em,
             frequencia_segundos=frequencia_segundos,
         )
+        d.proximo_slot = proximo_slot_calculado(d, ultimo_slot, gerado_em)
+        return d
 
     # --- demandas ---
     def obter_demanda(self, demanda_id: str, bloquear: bool = False) -> Demanda | None:
@@ -118,7 +169,7 @@ class ArmazenamentoPostgres:
             return None
         sql = f"SELECT {_COLUNAS} {_FROM} WHERE d.id = %s"
         if bloquear:
-            sql += " FOR UPDATE"
+            sql += " FOR UPDATE OF d, x"  # só a demanda; produto e ocorrências não são travados
         with self._cursor() as cur:
             cur.execute(sql, (did,))
             r = cur.fetchone()
@@ -149,15 +200,13 @@ class ArmazenamentoPostgres:
             )
             cur.execute(
                 """
-                INSERT INTO demanda.detalhe (demanda_id, unidade, cidade, uf, criado_por_empresa,
-                    criado_por_usuario, proximo_slot, cancelada_em, frequencia_segundos)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (demanda_id) DO UPDATE SET proximo_slot = EXCLUDED.proximo_slot,
-                    cancelada_em = EXCLUDED.cancelada_em
+                INSERT INTO demanda.detalhe (demanda_id, cidade, uf, criado_por_usuario,
+                    cancelada_em, frequencia_segundos)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (demanda_id) DO UPDATE SET cancelada_em = EXCLUDED.cancelada_em
                 """,
-                (d.demanda_id, d.unidade, destino["cidade"], destino["uf"],
-                 d.criado_por["empresaId"], d.criado_por["usuarioId"], d.proximo_slot, d.cancelada_em,
-                 d.frequencia_segundos),
+                (d.demanda_id, destino["cidade"], destino["uf"], d.criado_por["usuarioId"],
+                 d.cancelada_em, d.frequencia_segundos),
             )
 
     def listar_demandas_do_comprador(self, empresa_id: str) -> list[Demanda]:
@@ -177,123 +226,60 @@ class ArmazenamentoPostgres:
     def recorrentes_vencidas(self, agora: datetime) -> list[Demanda]:
         with self._cursor() as cur:
             cur.execute(f"SELECT {_COLUNAS} {_FROM} WHERE d.tipo_demanda = 'RECORRENTE' "
-                        "AND d.status = 'ATIVA' AND x.proximo_slot IS NOT NULL")
+                        "AND d.status = 'ATIVA'")
             candidatas = [self._para_demanda(r) for r in cur.fetchall()]
         return [d for d in candidatas
                 if instante_da_ocorrencia(d, d.proximo_slot) <= agora]
 
     # --- ocorrências, produtos, idempotência ---
-    def registrar_ocorrencia(self, demanda_id: str, slot: int) -> bool:
+    def registrar_ocorrencia(self, demanda_id: str, slot: int, gerada_em: datetime | None = None) -> bool:
+        """`gerada_em` é o relógio do serviço; dele sai o cálculo do próximo slot."""
         with self._cursor() as cur:
-            cur.execute("INSERT INTO demanda.ocorrencia (demanda_id, slot) VALUES (%s, %s) "
-                        "ON CONFLICT DO NOTHING RETURNING 1", (_uuid_ou_none(demanda_id), slot))
+            cur.execute("INSERT INTO demanda.ocorrencia (demanda_id, slot, gerada_em) "
+                        "VALUES (%s, %s, COALESCE(%s, NOW())) "
+                        "ON CONFLICT DO NOTHING RETURNING 1",
+                        (_uuid_ou_none(demanda_id), slot, gerada_em))
             return cur.fetchone() is not None
 
     def produto_disponivel(self, produto_id: str) -> bool:
-        """O produto precisa ser conhecido e não pode ter sido excluído (evento).
-
-        Conhecido = está na cópia local `demanda.produto_referencia` (alimentada por
-        produto_cadastrado) ou, enquanto o tópico não está no ar, em `public.produto` do Banco.
-        """
+        """O produto precisa existir em `public.produto` e estar ativo."""
         pid = _uuid_ou_none(produto_id)
         if pid is None:
             return False
         with self._cursor() as cur:
-            cur.execute("SELECT 1 FROM demanda.produto_excluido WHERE produto_id = %s", (pid,))
-            if cur.fetchone() is not None:
-                return False
-            cur.execute("SELECT ativo FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
+            cur.execute("SELECT ativo FROM public.produto WHERE id = %s", (pid,))
             r = cur.fetchone()
-            if r is not None:
-                return bool(r[0])
-            cur.execute("SELECT 1 FROM public.produto WHERE id = %s", (pid,))
-            return cur.fetchone() is not None
+        return bool(r and r[0])
 
     def unidade_do_produto(self, produto_id: str) -> str | None:
+        """Unidade de `public.produto` no formato da API. None = não restringe a demanda."""
         pid = _uuid_ou_none(produto_id)
         if pid is None:
             return None
         with self._cursor() as cur:
-            cur.execute("SELECT unidade FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
+            cur.execute("SELECT unidade_medida FROM public.produto WHERE id = %s", (pid,))
             r = cur.fetchone()
-        return r[0] if r else None
+        return normalizar_unidade(r[0]) if r else None
 
     def ultimo_evento_do_produto(self, produto_id: str) -> datetime | None:
-        pid = _uuid_ou_none(produto_id)
-        if pid is None:
-            return None
-        with self._cursor() as cur:
-            cur.execute("SELECT evento_em FROM demanda.produto_referencia WHERE produto_id = %s", (pid,))
-            r = cur.fetchone()
-        return r[0] if r else None
+        # Sem cópia local não há ordem a conferir: o estado do produto é lido do dono.
+        return None
 
     def marcar_produto_excluido(self, produto_id: str, quando: datetime,
                                 evento_em: datetime | None = None) -> None:
-        pid = _uuid_ou_none(produto_id)
-        if pid is None:
-            return
-        with self._cursor() as cur:
-            cur.execute("INSERT INTO demanda.produto_excluido (produto_id, excluido_em) VALUES (%s, %s) "
-                        "ON CONFLICT DO NOTHING", (pid, quando))
-            cur.execute(
-                """
-                INSERT INTO demanda.produto_referencia (produto_id, ativo, evento_em)
-                VALUES (%(id)s, FALSE, %(em)s)
-                ON CONFLICT (produto_id) DO UPDATE
-                    SET ativo = FALSE,
-                        evento_em = GREATEST(demanda.produto_referencia.evento_em, EXCLUDED.evento_em),
-                        atualizado_em = NOW()
-                """,
-                {"id": pid, "em": evento_em or quando},
-            )
+        # public.produto é do grupo de Produtos: quem desativa o produto é o serviço deles.
+        # Aqui só cancelamos as demandas (feito em produtos.tratar_produto_excluido).
+        return None
 
     def salvar_produto_referencia(self, produto_id: str, nome: str | None, unidade: str | None,
                                   evento_em: datetime) -> bool:
-        """Upsert ordenado: só aplica se o evento é mais novo que o último aplicado."""
-        pid = _uuid_ou_none(produto_id)
-        if pid is None:
-            return False  # ids do Banco são UUID; um id fora do formato nunca será usado
-        with self._cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO demanda.produto_referencia (produto_id, nome, unidade, ativo, evento_em)
-                VALUES (%(id)s, %(nome)s, %(unidade)s,
-                        NOT EXISTS (SELECT 1 FROM demanda.produto_excluido WHERE produto_id = %(id)s),
-                        %(em)s)
-                ON CONFLICT (produto_id) DO UPDATE
-                    SET nome = EXCLUDED.nome, unidade = EXCLUDED.unidade,
-                        ativo = EXCLUDED.ativo, evento_em = EXCLUDED.evento_em,
-                        atualizado_em = NOW()
-                    WHERE demanda.produto_referencia.evento_em < EXCLUDED.evento_em
-                RETURNING 1
-                """,
-                {"id": pid, "nome": nome, "unidade": unidade, "em": evento_em},
-            )
-            return cur.fetchone() is not None
+        # Nada a copiar: nome, unidade e situação são lidos de public.produto na hora.
+        return True
 
     def salvar_empresa_referencia(self, empresa_id: str, razao_social: str | None, cnpj: str | None,
                                   compradora: bool, ativa: bool, evento_em: datetime) -> bool:
-        """Upsert ordenado: só aplica se o evento é mais novo que o último aplicado."""
-        eid = _uuid_ou_none(empresa_id)
-        if eid is None:
-            return False
-        with self._cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO demanda.empresa_referencia
-                    (empresa_id, razao_social, cnpj, compradora, ativa, evento_em)
-                VALUES (%(id)s, %(razao)s, %(cnpj)s, %(compradora)s, %(ativa)s, %(em)s)
-                ON CONFLICT (empresa_id) DO UPDATE
-                    SET razao_social = EXCLUDED.razao_social, cnpj = EXCLUDED.cnpj,
-                        compradora = EXCLUDED.compradora, ativa = EXCLUDED.ativa,
-                        evento_em = EXCLUDED.evento_em, atualizado_em = NOW()
-                    WHERE demanda.empresa_referencia.evento_em < EXCLUDED.evento_em
-                RETURNING 1
-                """,
-                {"id": eid, "razao": razao_social, "cnpj": cnpj, "compradora": compradora,
-                 "ativa": ativa, "em": evento_em},
-            )
-            return cur.fetchone() is not None
+        # Nada a copiar: o Identity grava a empresa em public.empresa (BDSD, migration 015).
+        return True
 
     def marcar_evento_processado(self, event_id: str) -> bool:
         with self._cursor() as cur:
