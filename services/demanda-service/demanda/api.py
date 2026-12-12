@@ -1,7 +1,9 @@
-"""API REST de demandas: criar, listar, consultar e cancelar.
+"""API REST de demandas: criar, listar, consultar e cancelar (comprador) e ver as abertas (fornecedor).
 
 - O comprador (empresa) vem SEMPRE do token (`exigir_comprador`); `compradorId` no corpo dá 422.
 - Demanda de outro comprador responde 404, como se não existisse, para não revelar que existe.
+- `/abertas` e `/abertas/resumo` são só leitura, exigem SUPPLIER e cruzam empresas: têm saída própria,
+  sem comprador, criador nem preço máximo, e também não ordenam por preço.
 - Erros saem em RFC 7807 (ver problemas.py).
 
 As rotas são `async def` de propósito: rodam no laço de eventos, uma por vez, então não
@@ -14,15 +16,16 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, field_validator,
+                      model_validator)
 from pydantic.alias_generators import to_camel
 
 from . import correlacao, metricas
 from .armazenamento import ArmazenamentoMemoria
-from .auth import Usuario, exigir_comprador
+from .auth import Usuario, exigir_comprador, exigir_fornecedor
 from .demandas import (DemandaInvalida, DemandaNaoEncontrada, ProdutoIndisponivel,
                        cancelar_demanda, registrar_demanda)
 from .dominio import Demanda, Frequencia, Tipo
@@ -37,6 +40,19 @@ UFS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "
 TAMANHO_MAXIMO_PAGINA = 100
 
 
+def _ler_uf(v):
+    # Issue #6: " go " é aceito e gravado como "GO".
+    if not isinstance(v, str):
+        raise ValueError("uf deve ser texto")
+    v = v.strip().upper()
+    if v not in UFS:
+        raise ValueError("uf deve ser uma das 27 siglas")
+    return v
+
+
+Uf = Annotated[str, BeforeValidator(_ler_uf)]
+
+
 # ---------- corpo da requisição ----------
 
 class _Entrada(BaseModel):
@@ -46,18 +62,7 @@ class _Entrada(BaseModel):
 
 class DestinoEntrada(_Entrada):
     cidade: str = Field(min_length=1, max_length=255)
-    uf: str
-
-    @field_validator("uf", mode="before")
-    @classmethod
-    def _uf(cls, v):
-        # Issue #6: " go " é aceito e gravado como "GO".
-        if not isinstance(v, str):
-            raise ValueError("uf deve ser texto")
-        v = v.strip().upper()
-        if v not in UFS:
-            raise ValueError("uf deve ser uma das 27 siglas")
-        return v
+    uf: Uf
 
 
 class CriarDemanda(_Entrada):
@@ -157,6 +162,56 @@ def _saida(d: Demanda) -> dict:
     }
 
 
+class DemandaAbertaSaida(BaseModel):
+    """O que o fornecedor vê. Não herda de DemandaSaida de propósito: campo novo lá não vaza aqui."""
+    demandaId: str
+    produtoId: str
+    unidade: str
+    quantidade: float
+    destino: DestinoSaida
+    prazoDesejado: str | None
+    tipo: Tipo
+    frequencia: Frequencia | None
+    frequenciaSegundos: int | None
+    criadoEm: str
+
+
+class PaginaDemandasAbertas(BaseModel):
+    items: list[DemandaAbertaSaida]
+    page: int
+    size: int
+    total: int
+
+
+class ResumoUf(BaseModel):
+    uf: str
+    totalDemandas: int
+    quantidadeTotal: float
+
+
+class ResumoDemandasAbertas(BaseModel):
+    produtoId: str
+    unidade: str | None  # None: produto desconhecido
+    totalDemandas: int
+    quantidadeTotal: float
+    porUf: list[ResumoUf]
+
+
+def _saida_aberta(d: Demanda) -> dict:
+    return {
+        "demandaId": d.demanda_id,
+        "produtoId": d.produto_id,
+        "unidade": d.unidade,
+        "quantidade": float(d.quantidade),
+        "destino": d.destino,
+        "prazoDesejado": iso(d.prazo_desejado) if d.prazo_desejado else None,
+        "tipo": d.tipo,
+        "frequencia": d.frequencia,
+        "frequenciaSegundos": d.frequencia_segundos,
+        "criadoEm": iso(d.criado_em),
+    }
+
+
 # ---------- dependências ----------
 
 def armazenamento(request: Request) -> ArmazenamentoMemoria:
@@ -189,15 +244,17 @@ CAMPOS_ORDENACAO = {
     "tipo": lambda d: d.tipo.value,
     "produtoId": lambda d: d.produto_id,
 }
+# Sem precoMaximo: ordenar por ele revelaria ao fornecedor quem paga mais, mesmo sem mostrar o valor.
+CAMPOS_ORDENACAO_ABERTAS = ("criadoEm", "prazoDesejado", "quantidade", "tipo", "produtoId")
 
 
-def _ler_ordenacao(sort: str) -> tuple[str, bool]:
+def _ler_ordenacao(sort: str, campos=tuple(CAMPOS_ORDENACAO)) -> tuple[str, bool]:
     partes = [p.strip() for p in sort.split(",")]
     campo = partes[0]
     direcao = partes[1].lower() if len(partes) > 1 and partes[1] else "asc"
-    if len(partes) > 2 or campo not in CAMPOS_ORDENACAO or direcao not in ("asc", "desc"):
+    if len(partes) > 2 or campo not in campos or direcao not in ("asc", "desc"):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            f"sort inválido: use campo,asc|desc com campo em {', '.join(CAMPOS_ORDENACAO)}")
+                            f"sort inválido: use campo,asc|desc com campo em {', '.join(campos)}")
     return campo, direcao == "desc"
 
 
@@ -258,6 +315,36 @@ async def listar(page: int = Query(1, ge=1),
     inicio = (page - 1) * size
     return {"items": [_saida(d) for d in minhas[inicio:inicio + size]],
             "page": page, "size": size, "total": len(minhas)}
+
+
+# As rotas /abertas vêm antes de /{demanda_id}: senão "abertas" seria lido como um id.
+@router.get("/abertas", response_model=PaginaDemandasAbertas,
+            dependencies=[Depends(exigir_fornecedor)])
+async def listar_abertas(produto_id: str | None = Query(None, alias="produtoId", min_length=1, max_length=64),
+                         uf: Uf | None = Query(None, description="Sigla da UF de destino"),
+                         tipo: Tipo | None = Query(None),
+                         page: int = Query(1, ge=1),
+                         size: int = Query(10, ge=1, le=TAMANHO_MAXIMO_PAGINA),
+                         sort: str = Query("criadoEm,desc", description=(
+                             "campo,direção. Campos: " + ", ".join(CAMPOS_ORDENACAO_ABERTAS)
+                             + ". Direção: asc ou desc.")),
+                         arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    """Demandas ATIVAS de todas as empresas, para o fornecedor decidir o que ofertar."""
+    campo, decrescente = _ler_ordenacao(sort, CAMPOS_ORDENACAO_ABERTAS)
+    # ponytail: ordena e pagina em Python, como a listagem do comprador; levar para o SQL
+    # (ORDER BY/LIMIT) se o portal passar de alguns milhares de demandas ativas.
+    abertas = _ordenar(arm.listar_demandas_abertas(produto_id, uf, tipo), campo, decrescente)
+    inicio = (page - 1) * size
+    return {"items": [_saida_aberta(d) for d in abertas[inicio:inicio + size]],
+            "page": page, "size": size, "total": len(abertas)}
+
+
+@router.get("/abertas/resumo", response_model=ResumoDemandasAbertas,
+            dependencies=[Depends(exigir_fornecedor)])
+async def resumir_abertas(produto_id: str = Query(alias="produtoId", min_length=1, max_length=64),
+                          arm: ArmazenamentoMemoria = Depends(armazenamento)):
+    """Total de demandas ATIVAS do produto e por UF. Sem demanda aberta: zeros, não 404."""
+    return {"produtoId": produto_id, **arm.resumo_demandas_abertas(produto_id)}
 
 
 @router.get("/{demanda_id}", response_model=DemandaSaida)

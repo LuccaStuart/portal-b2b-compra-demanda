@@ -36,6 +36,7 @@ entre oferta e demanda.
 | Serviço no ar com endpoint de saúde (`/saude`) | Pronto (esqueleto) |
 | Ambiente Docker (Postgres, Redpanda, serviço) | Esqueleto, valores provisórios |
 | API de demandas (criar, listar, consultar, cancelar) | Pronta e testada, com JWT RS256 do Identity (JWKS), paginação, erros RFC 7807, `/metrics` e `X-Correlation-Id` |
+| Consulta de demandas abertas para o fornecedor | Pronta: `GET /api/v1/demandas/abertas` e `/abertas/resumo`, só leitura, escopo `SUPPLIER`, sem expor comprador nem preço máximo |
 | Persistência em Postgres e publicação com outbox | Pronta: demanda e evento na mesma transação; publicador envia ao Kafka; réplicas compartilham o banco |
 | Consumo de `produto_cadastrado` / `produto_atualizado` | Pronto: evento marcado como processado; produto e unidade são validados direto em `public.produto` (esquema oficial do BDSD) |
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Pronto (Postgres e memória); tópico configurável por `TOPICO_PRODUTO_EXCLUIDO` |
@@ -197,6 +198,8 @@ e [`comum/contratos/`](comum/contratos/).
 | POST | `/api/v1/demandas` | Cria uma demanda (única ou recorrente). 201 + `Location` |
 | GET | `/api/v1/demandas?page=1&size=10&sort=criadoEm,desc` | Lista as demandas do comprador (`size` de 1 a 100; acima disso, 422; `sort` por `criadoEm`, `prazoDesejado`, `quantidade`, `precoMaximo`, `status`, `tipo` ou `produtoId`) |
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
+| GET | `/api/v1/demandas/abertas?produtoId=&uf=&tipo=&page=1&size=10&sort=criadoEm,desc` | **Fornecedor.** Demandas `ATIVA` de todas as empresas. Filtros opcionais; `sort` por `criadoEm`, `prazoDesejado`, `quantidade`, `tipo` ou `produtoId` |
+| GET | `/api/v1/demandas/abertas/resumo?produtoId=` | **Fornecedor.** Total de demandas `ATIVA` e quantidade somada do produto, no geral e por UF. Sem demanda aberta: zeros |
 | DELETE | `/api/v1/demandas/{id}` | Cancela uma demanda (muda o status, não apaga). 204, idempotente |
 | GET | `/health`, `/health/live`, `/saude` | Vivo: 200 enquanto o processo está de pé |
 | GET | `/health/ready` | Pronto: 200 com Postgres e Kafka acessíveis, 503 caso contrário |
@@ -205,7 +208,8 @@ e [`comum/contratos/`](comum/contratos/).
 Regras:
 - O token é o RS256 emitido pelo Identity, validado com a chave pública do JWKS (`JWT_JWKS_URL`, cache de 1 h).
 - O comprador vem **do token** (claim `tenant_id`), nunca do corpo: `compradorId` no corpo dá 422.
-- Sem token, token inválido ou `view_mode` diferente de `SINGLE`: 401. `active_scope` diferente de `BUYER`: 403.
+- Sem token, token inválido ou `view_mode` diferente de `SINGLE`: 401. `active_scope` diferente do exigido pela rota: 403 (`SUPPLIER` em `/abertas` e `/abertas/resumo`, `BUYER` nas demais).
+- `/abertas` e `/abertas/resumo` **não** devolvem `compradorId`, `precoMaximo` nem `criadoPor`, e recusam (422) ordenar por `precoMaximo`: a ordem já revelaria quem paga mais.
 - HS256 com `JWT_SECRET_KEY` só existe para testes e desenvolvimento; em produção a variável fica vazia.
 - Demanda de outro comprador responde 404 (só o dono consulta e cancela).
 - `quantidade` e `precoMaximo` aceitam no máximo 2 casas decimais (422 caso contrário). `uf` e `cidade` perdem os espaços das pontas; `uf` vira maiúscula.
@@ -252,7 +256,7 @@ Pontos previstos para a implementação e para o relatório:
 | Grupo | Relação | O que precisamos combinar |
 |---|---|---|
 | Mercado, Negociação/Leilão e Pedidos | Consome nossos eventos | Campos de `demanda_criada` e `demanda_recorrente_gerada`; evento de cancelamento; repasse do `destino` à Logística |
-| Fornecimento e Produtos | Fornecemos validação com os eventos deles | Tópicos de atualização/exclusão de produto; se consumimos `estoque_atualizado` |
+| Fornecimento e Produtos | Fornecemos validação com os eventos deles; o fornecedor consulta as demandas abertas em `GET /api/v1/demandas/abertas` (token `SUPPLIER`, via gateway) | Tópicos de atualização/exclusão de produto; se consumimos `estoque_atualizado`; se os campos e filtros da consulta atendem |
 | Autenticação | Token JWT | Algoritmo (HS256 ou RS256), issuer, audience, claim `tenant_id` |
 | Infraestrutura | Kafka, gateway, Docker | Porta, schema, tópicos, `demanda.dlt`, rotas |
 | Banco de Dados | Schema `demanda` | Quem escreve o DDL |

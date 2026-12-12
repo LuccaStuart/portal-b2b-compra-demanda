@@ -13,8 +13,10 @@
 | GET | `/api/v1/demandas` | Lista as demandas do comprador |
 | GET | `/api/v1/demandas/{id}` | Consulta uma demanda |
 | DELETE | `/api/v1/demandas/{id}` | Cancela a demanda |
+| GET | `/api/v1/demandas/abertas` | Fornecedor: demandas ativas de todas as empresas, sem comprador nem preço máximo |
+| GET | `/api/v1/demandas/abertas/resumo` | Fornecedor: total de demandas ativas de um produto, por UF |
 
-Token RS256 emitido pelo Identity, validado com a chave pública do JWKS (cache de 1 h). Escopo exigido: `active_scope = BUYER`; `view_mode` precisa ser `SINGLE`. A empresa vem da claim `tenant_id`.
+Token RS256 emitido pelo Identity, validado com a chave pública do JWKS (cache de 1 h). Escopo exigido: `active_scope = BUYER` nas rotas do comprador e `SUPPLIER` nas rotas `/abertas`; `view_mode` precisa ser `SINGLE`. A empresa vem da claim `tenant_id`.
 
 ## Banco (esquema oficial do grupo de Banco, [zzMaverick/BDSD](https://github.com/zzMaverick/BDSD))
 

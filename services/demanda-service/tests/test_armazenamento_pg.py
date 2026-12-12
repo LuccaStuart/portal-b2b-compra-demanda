@@ -213,6 +213,73 @@ def test_empresa_cadastrada_nao_precisa_de_copia_local(replicas):
     assert r1.salvar_empresa_referencia(EMPRESA_ID, "Empresa", "00000000000191", True, True, T0) is True
 
 
+# ---------- demandas abertas para o fornecedor (RF-07) ----------
+
+EMPRESA2_ID = "11111111-1111-1111-1111-111111111112"
+PRODUTO2_ID = "22222222-2222-2222-2222-222222222223"
+DEM2 = "aaaaaaaa-0000-0000-0000-000000000002"
+DEM3 = "aaaaaaaa-0000-0000-0000-000000000003"
+DEM4 = "aaaaaaaa-0000-0000-0000-000000000004"
+
+
+@pytest.fixture
+def abertas(replicas):
+    """Duas empresas e dois produtos: DEM1 (GO), DEM2 (SP, recorrente, outra empresa),
+    DEM3 (outro produto) e DEM4 (cancelada)."""
+    import psycopg
+    from demanda.demandas import cancelar_demanda
+    with psycopg.connect(DSN_ADMIN, autocommit=True) as con:
+        con.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) "
+                    "VALUES (%s, 'Empresa 2', '00000000000272', 'teste2@empresa.local', 'hash') "
+                    "ON CONFLICT DO NOTHING", (EMPRESA2_ID,))
+        con.execute("INSERT INTO public.produto (id, categoria_id, nome) VALUES (%s, %s, 'Produto 2') "
+                    "ON CONFLICT DO NOTHING", (PRODUTO2_ID, CATEGORIA_ID))
+    _produto(unidade_medida="Litro")
+    r1, r2 = replicas
+    registrar_demanda(r1, demanda(DEM1), T0, "c")
+    registrar_demanda(r1, replace(demanda(DEM2, recorrente=True), comprador_id=EMPRESA2_ID,
+                                  destino={"cidade": "São Paulo", "uf": "SP"}), T0, "c")
+    registrar_demanda(r1, demanda(DEM3, produto_id=PRODUTO2_ID), T0, "c")
+    registrar_demanda(r1, demanda(DEM4), T0, "c")
+    cancelar_demanda(r1, DEM4, T0, "c")
+    return r2
+
+
+def test_listar_abertas_cruza_empresas_e_filtra(abertas):
+    from demanda.dominio import Tipo
+
+    def ids(**filtros):
+        return {d.demanda_id for d in abertas.listar_demandas_abertas(**filtros)}
+    assert ids() == {DEM1, DEM2, DEM3}  # duas empresas, sem a cancelada
+    assert ids(produto_id=PRODUTO_ID) == {DEM1, DEM2}
+    assert ids(uf="SP") == {DEM2}
+    assert ids(tipo=Tipo.UNICA) == {DEM1, DEM3}
+    assert ids(produto_id=PRODUTO_ID, uf="GO", tipo=Tipo.UNICA) == {DEM1}
+    assert ids(produto_id="nao-e-uuid") == set()
+
+
+def test_resumo_abertas_soma_por_uf(abertas):
+    assert abertas.resumo_demandas_abertas(PRODUTO_ID) == {
+        "unidade": "L", "totalDemandas": 2, "quantidadeTotal": 10000,
+        "porUf": [{"uf": "GO", "totalDemandas": 1, "quantidadeTotal": 5000},
+                  {"uf": "SP", "totalDemandas": 1, "quantidadeTotal": 5000}]}
+    vazio = {"unidade": None, "totalDemandas": 0, "quantidadeTotal": 0, "porUf": []}
+    assert abertas.resumo_demandas_abertas("99999999-9999-9999-9999-999999999999") == vazio
+    assert abertas.resumo_demandas_abertas("nao-e-uuid") == vazio
+
+
+def test_rotas_abertas_no_postgres_nao_vazam_comprador(abertas):
+    app.state.armazenamento = abertas
+    c = TestClient(app)
+    h = {"Authorization": f"Bearer {token_teste(empresa=EMPRESA2_ID, escopo='SUPPLIER')}"}
+    lista = c.get("/api/v1/demandas/abertas", headers=h)
+    resumo = c.get("/api/v1/demandas/abertas/resumo", params={"produtoId": PRODUTO_ID}, headers=h)
+    assert lista.status_code == resumo.status_code == 200
+    assert lista.json()["total"] == 3 and resumo.json()["quantidadeTotal"] == 10000
+    for proibido in ("compradorId", "precoMaximo", "criadoPor", EMPRESA_ID, EMPRESA2_ID, "usr-3"):
+        assert proibido not in lista.text + resumo.text
+
+
 class ProdutorFalso:
     def __init__(self):
         self.enviadas = []

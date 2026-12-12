@@ -64,6 +64,11 @@ def normalizar_unidade(valor) -> str | None:
     return _UNIDADES.get(valor.strip().upper())
 
 
+def _unidade_exibida(valor: str | None) -> str:
+    """Produto sem unidade reconhecida: devolve o texto do cadastro (ou "UN" se vazio)."""
+    return normalizar_unidade(valor) or (valor.strip() if valor and valor.strip() else "UN")
+
+
 def proximo_slot_calculado(d: Demanda, ultimo_slot: int | None, gerado_em: datetime | None) -> int | None:
     """Próximo slot a gerar, pela mesma regra de `recorrencia.gerar_ocorrencia`.
 
@@ -150,8 +155,7 @@ class ArmazenamentoPostgres:
          ultimo_slot, gerado_em) = r
         d = Demanda(
             demanda_id=str(demanda_id), comprador_id=str(comprador_id), produto_id=str(produto_id),
-            # Produto sem unidade reconhecida: devolve o texto do cadastro (ou "UN" se vazio).
-            unidade=normalizar_unidade(unidade) or (unidade.strip() if unidade and unidade.strip() else "UN"),
+            unidade=_unidade_exibida(unidade),
             quantidade=Decimal(quantidade), destino={"cidade": cidade, "uf": uf},
             tipo=Tipo(tipo), criado_por={"empresaId": str(comprador_id), "usuarioId": criado_usuario},
             criado_em=criado_em, preco_maximo=Decimal(preco_maximo) if preco_maximo is not None else None,
@@ -216,6 +220,40 @@ class ArmazenamentoPostgres:
         with self._cursor() as cur:
             cur.execute(f"SELECT {_COLUNAS} {_FROM} WHERE d.comprador_id = %s ORDER BY d.data_criacao", (eid,))
             return [self._para_demanda(r) for r in cur.fetchall()]
+
+    def listar_demandas_abertas(self, produto_id: str | None = None, uf: str | None = None,
+                                tipo: Tipo | None = None) -> list[Demanda]:
+        """Demandas ATIVAS de TODAS as empresas. Quem chama não pode expor o comprador nem o preço."""
+        condicoes, valores = ["d.status = 'ATIVA'"], []
+        if produto_id is not None:
+            condicoes.append("d.produto_id = %s")
+            valores.append(_uuid_ou_none(produto_id))  # id que não é UUID vira NULL: nenhuma linha
+        if uf is not None:
+            condicoes.append("x.uf = %s")
+            valores.append(uf)
+        if tipo is not None:
+            condicoes.append("d.tipo_demanda = %s")
+            valores.append(tipo.value)
+        with self._cursor() as cur:
+            cur.execute(f"SELECT {_COLUNAS} {_FROM} WHERE {' AND '.join(condicoes)}", valores)
+            return [self._para_demanda(r) for r in cur.fetchall()]
+
+    def resumo_demandas_abertas(self, produto_id: str) -> dict:
+        """Quantas demandas ATIVAS o produto tem e quanto somam, no total e por UF."""
+        pid = _uuid_ou_none(produto_id)
+        with self._cursor() as cur:
+            cur.execute("SELECT unidade_medida FROM public.produto WHERE id = %s", (pid,))
+            produto = cur.fetchone()
+            cur.execute("SELECT x.uf, COUNT(*), SUM(d.quantidade_desejada) "
+                        "FROM public.demanda d JOIN demanda.detalhe x ON x.demanda_id = d.id "
+                        "WHERE d.produto_id = %s AND d.status = 'ATIVA' GROUP BY x.uf ORDER BY x.uf", (pid,))
+            linhas = cur.fetchall()
+        return {
+            "unidade": _unidade_exibida(produto[0]) if produto else None,
+            "totalDemandas": sum(n for _, n, _q in linhas),
+            "quantidadeTotal": sum(q for _, _n, q in linhas),
+            "porUf": [{"uf": uf, "totalDemandas": n, "quantidadeTotal": q} for uf, n, q in linhas],
+        }
 
     def demandas_ativas_do_produto(self, produto_id: str) -> list[Demanda]:
         with self._cursor() as cur:
