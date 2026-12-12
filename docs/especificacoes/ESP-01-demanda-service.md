@@ -26,7 +26,8 @@ contra um PostgreSQL de verdade, com o DDL do Banco.
 
 ## 1. Escopo
 
-**Dentro:** cadastro, consulta, listagem e cancelamento de demandas (única e recorrente); geração das
+**Dentro:** cadastro, consulta, listagem e cancelamento de demandas (única e recorrente); consulta das
+demandas abertas pelo fornecedor; geração das
 ocorrências recorrentes; publicação de `demanda_criada`, `demanda_recorrente_gerada` e
 `demanda_cancelada`; consumo de `empresa_cadastrada`, `produto_cadastrado`, `produto_atualizado` e
 `produto_excluido`, com retry e DLT;
@@ -127,6 +128,38 @@ saúde e métricas.
 | 4 | Modelo recorrente do produto para de gerar | `test_produto_excluido.py::test_recorrente_do_produto_para_de_gerar` |
 | 5 | Evento com `timestamp` mais antigo que o último aplicado ao produto é ignorado | `test_produto_excluido.py::test_evento_mais_antigo_que_o_ultimo_aplicado_e_ignorado` |
 
+### RF-07 · Demandas abertas para o fornecedor — `GET /api/v1/demandas/abertas`
+
+Consulta somente leitura para o fornecedor decidir o que ofertar. Exige token com
+`active_scope = SUPPLIER` e devolve as demandas `ATIVA` de **todas** as empresas.
+
+`GET /api/v1/demandas/abertas`
+
+- Filtros opcionais: `produtoId`, `uf` (aceita minúsculas), `tipo` (`UNICA` ou `RECORRENTE`).
+- `page` (padrão 1), `size` (padrão 10, de 1 a 100) e `sort=campo,asc|desc` (padrão `criadoEm,desc`), com
+  `criadoEm`, `prazoDesejado`, `quantidade`, `tipo` ou `produtoId`.
+- Resposta: `items`, `page`, `size`, `total`. Cada item tem `demandaId`, `produtoId`, `unidade`, `quantidade`,
+  `destino` (`cidade`, `uf`), `prazoDesejado`, `tipo`, `frequencia`, `frequenciaSegundos` e `criadoEm`.
+
+`GET /api/v1/demandas/abertas/resumo?produtoId=...` (`produtoId` obrigatório)
+
+- Resposta: `produtoId`, `unidade`, `totalDemandas`, `quantidadeTotal` e `porUf` (lista de `uf`, `totalDemandas`,
+  `quantidadeTotal`). `unidade` é `null` quando o produto não é conhecido.
+
+**Campos omitidos de propósito:** `compradorId`, `precoMaximo` e `criadoPor` (`empresaId`, `usuarioId`). O preço
+máximo é dado de negociação e a identidade do comprador não vai para o fornecedor.
+
+| # | Critério de aceite | Teste |
+|---|---|---|
+| 1 | Lista só as `ATIVA`, de empresas diferentes; `CANCELADA` não aparece | `test_demandas_abertas.py::test_lista_ativas_de_todas_as_empresas`, **[PG]** `test_armazenamento_pg.py::test_listar_abertas_cruza_empresas_e_filtra` |
+| 2 | Filtros `produtoId`, `uf` e `tipo`, sozinhos ou combinados; sem resultado devolve lista vazia | `test_demandas_abertas.py::test_filtros`, **[PG]** `test_armazenamento_pg.py::test_listar_abertas_cruza_empresas_e_filtra` |
+| 3 | `uf`, `tipo`, `page`, `size` ou `sort` inválido responde **422** | `test_demandas_abertas.py::test_parametro_invalido_422` |
+| 4 | Paginação e ordenação; o padrão é da mais nova para a mais antiga | `test_demandas_abertas.py::test_paginacao_e_ordenacao` |
+| 5 | O resumo soma a quantidade e conta as demandas no total e por UF | `test_demandas_abertas.py::test_resumo_soma_por_uf`, **[PG]** `test_armazenamento_pg.py::test_resumo_abertas_soma_por_uf` |
+| 6 | Produto sem demanda aberta devolve zeros e `porUf` vazio, não 404 | `test_demandas_abertas.py::test_resumo_sem_demanda_devolve_zeros`, **[PG]** `test_armazenamento_pg.py::test_resumo_abertas_soma_por_uf` |
+| 7 | Resumo sem `produtoId` responde **422** | `test_demandas_abertas.py::test_resumo_exige_produto_422` |
+| 8 | A consulta não gera evento | `test_demandas_abertas.py::test_consulta_nao_gera_evento` |
+
 ---
 
 ## 3. Requisitos de segurança
@@ -138,11 +171,21 @@ saúde e métricas.
 | 1 | Token RS256 emitido pelo Identity (chave pública via JWKS) é aceito | `test_identidade.py::test_aceita_token_rs256_do_identity`, `test_auth.py::test_token_rs256_do_identity_passa_como_comprador` |
 | 2 | Assinatura inválida ou `kid` desconhecido: **401** | `test_identidade.py::test_assinatura_invalida_recusada`, `test_identidade.py::test_kid_desconhecido_recusado`, `test_auth.py::test_assinatura_invalida_401` |
 | 3 | `view_mode` diferente de `SINGLE`: **401** | `test_identidade.py::test_view_mode_diferente_de_single_recusado`, `test_auth.py::test_view_mode_diferente_de_single_401` |
-| 4 | Token sem escopo `BUYER` (`active_scope`): **403** | `test_auth.py::test_sem_escopo_buyer_403`, `test_api.py::test_perfil_diferente_de_comprador_403` |
+| 4 | Token sem escopo `BUYER` (`active_scope`) nas rotas do comprador: **403** | `test_auth.py::test_sem_escopo_buyer_403`, `test_api.py::test_perfil_diferente_de_comprador_403` |
 | 5 | Sem token, expirado, `alg=none`, issuer/audience errados (quando configurados): **401** | `test_identidade.py` (vários), `test_api.py::test_sem_token_401` |
 | 6 | HS256 com segredo compartilhado só é aceito quando `JWT_SECRET_KEY` está definida (testes); token HS256 assinado com a chave pública é recusado | `test_identidade.py::test_hs256_recusado_sem_segredo_configurado`, `test_identidade.py::test_confusao_de_algoritmo_recusada` |
 | 7 | A chave pública do JWKS fica em cache (1 h por padrão) | `test_identidade.py::test_jwks_em_cache` |
 | 8 | JWKS fora do ar: **503** (falha do serviço, não do cliente) | `test_auth.py::test_jwks_fora_do_ar_503` |
+
+### RS-02 · Demandas abertas: acesso e vazamento
+
+| # | Critério de aceite | Teste |
+|---|---|---|
+| 1 | Sem token ou token inválido em `/abertas` e `/abertas/resumo`: **401** | `test_demandas_abertas.py::test_sem_token_ou_token_invalido_401` |
+| 2 | Escopo diferente de `SUPPLIER` (inclusive `BUYER`) nessas rotas: **403** | `test_demandas_abertas.py::test_outro_escopo_403` |
+| 3 | `SUPPLIER` continua sem acesso a `POST`, listagem, consulta por id e `DELETE`: **403** | `test_api.py::test_perfil_diferente_de_comprador_403`, `test_demandas_abertas.py::test_fornecedor_nao_consulta_nem_cancela_pelo_id` |
+| 4 | O JSON não contém `compradorId`, `precoMaximo`, `criadoPor`, `empresaId` nem `usuarioId`, nem os valores deles | `test_demandas_abertas.py::test_nao_expoe_comprador_criador_nem_preco`, **[PG]** `test_armazenamento_pg.py::test_rotas_abertas_no_postgres_nao_vazam_comprador` |
+| 5 | `sort=precoMaximo` responde **422**: a ordem revelaria quem paga mais | `test_demandas_abertas.py::test_ordenar_por_preco_e_recusado` |
 
 ---
 
