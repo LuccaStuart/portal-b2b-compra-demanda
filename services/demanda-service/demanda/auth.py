@@ -1,7 +1,8 @@
 """Autenticação: dependências do FastAPI sobre o JWT do Identity (validação em identidade.py).
 
 - Sem token, token inválido, expirado, com assinatura errada ou view_mode diferente de SINGLE: 401.
-- Token válido sem o escopo BUYER (claim active_scope): 403.
+- Token válido sem o escopo da rota (claim active_scope): 403. BUYER nas rotas do comprador,
+  SUPPLIER na consulta de demandas abertas.
 - A empresa (comprador) vem SEMPRE do token (claim tenant_id), nunca do corpo.
 
 Uso nas rotas::
@@ -16,10 +17,11 @@ Uso nas rotas::
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .identidade import (ESCOPO_COMPRADOR, AutenticacaoIndisponivel, TokenInvalido, Usuario,
-                         decodificar)
+from .identidade import (ESCOPO_COMPRADOR, ESCOPO_FORNECEDOR, AutenticacaoIndisponivel,
+                         TokenInvalido, Usuario, decodificar)
 
-__all__ = ["Usuario", "decodificar_token", "usuario_atual", "exigir_comprador"]
+__all__ = ["Usuario", "decodificar_token", "usuario_atual", "exigir_comprador",
+           "exigir_fornecedor"]
 
 # auto_error=False: quem decide o código (401) é esta dependência, não o FastAPI.
 _esquema = HTTPBearer(auto_error=False)
@@ -54,4 +56,11 @@ def exigir_comprador(usuario: Usuario = Depends(usuario_atual)) -> Usuario:
     """Dependência: além de autenticado, o escopo ativo precisa ser BUYER (403 caso contrário)."""
     if usuario.perfil != ESCOPO_COMPRADOR:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Escopo BUYER exigido")
+    return usuario
+
+
+def exigir_fornecedor(usuario: Usuario = Depends(usuario_atual)) -> Usuario:
+    """Dependência: além de autenticado, o escopo ativo precisa ser SUPPLIER (403 caso contrário)."""
+    if usuario.perfil != ESCOPO_FORNECEDOR:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Escopo SUPPLIER exigido")
     return usuario

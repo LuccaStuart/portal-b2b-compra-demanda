@@ -11,6 +11,7 @@ import copy
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from .dominio import Demanda, Frequencia, Status, Tipo, instante_da_ocorrencia
 
@@ -90,6 +91,29 @@ class ArmazenamentoMemoria:
 
     def listar_demandas_do_comprador(self, empresa_id: str) -> list[Demanda]:
         return [d for d in self.demandas.values() if d.comprador_id == empresa_id]
+
+    def listar_demandas_abertas(self, produto_id: str | None = None, uf: str | None = None,
+                                tipo: Tipo | None = None) -> list[Demanda]:
+        """Demandas ATIVAS de TODAS as empresas. Quem chama não pode expor o comprador nem o preço."""
+        return [d for d in self.demandas.values()
+                if d.status is Status.ATIVA
+                and (produto_id is None or d.produto_id == produto_id)
+                and (uf is None or d.destino["uf"] == uf)
+                and (tipo is None or d.tipo is tipo)]
+
+    def resumo_demandas_abertas(self, produto_id: str) -> dict:
+        """Quantas demandas ATIVAS o produto tem e quanto somam, no total e por UF."""
+        abertas = self.listar_demandas_abertas(produto_id)
+        por_uf: dict[str, list[Decimal]] = {}
+        for d in abertas:
+            por_uf.setdefault(d.destino["uf"], []).append(d.quantidade)
+        return {
+            "unidade": self.unidade_do_produto(produto_id) or (abertas[0].unidade if abertas else None),
+            "totalDemandas": len(abertas),
+            "quantidadeTotal": sum(d.quantidade for d in abertas),
+            "porUf": [{"uf": uf, "totalDemandas": len(q), "quantidadeTotal": sum(q)}
+                      for uf, q in sorted(por_uf.items())],
+        }
 
     def ping(self) -> bool:
         return True
