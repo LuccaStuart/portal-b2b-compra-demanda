@@ -9,8 +9,8 @@ Produção (issues #12 e #23):
 Claims lidas (as mesmas dos outros serviços do portal):
 - ``sub``          -> id do usuário
 - ``tenant_id``    -> id da empresa (é o comprador da demanda)
-- ``active_scope`` -> perfil ativo (``BUYER`` para criar/consultar/cancelar, ``SUPPLIER``
-                      para ver as demandas abertas)
+- ``active_scope`` -> perfil ativo (``BUYER`` para criar/consultar/cancelar, ``SUPPLIER`` ou
+                      ``TENANT_ADMIN`` para ver as demandas abertas)
 - ``view_mode``    -> precisa ser ``SINGLE`` (token de uma empresa só)
 
 Testes e desenvolvimento local: com JWT_SECRET_KEY definida, tokens HS256 assinados com esse
@@ -26,6 +26,8 @@ import jwt
 
 ESCOPO_COMPRADOR = "BUYER"
 ESCOPO_FORNECEDOR = "SUPPLIER"
+# Quem cadastra oferta no fornecimentos-service (RN-01 deles): fornecedor e administrador da empresa.
+ESCOPOS_QUE_OFERTAM = (ESCOPO_FORNECEDOR, "TENANT_ADMIN")
 VIEW_MODE_ACEITO = "SINGLE"
 CACHE_JWKS_PADRAO_S = 3600
 

@@ -2,7 +2,7 @@
 
 - Sem token, token inválido, expirado, com assinatura errada ou view_mode diferente de SINGLE: 401.
 - Token válido sem o escopo da rota (claim active_scope): 403. BUYER nas rotas do comprador,
-  SUPPLIER na consulta de demandas abertas.
+  SUPPLIER ou TENANT_ADMIN na consulta de demandas abertas.
 - A empresa (comprador) vem SEMPRE do token (claim tenant_id), nunca do corpo.
 
 Uso nas rotas::
@@ -17,7 +17,7 @@ Uso nas rotas::
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .identidade import (ESCOPO_COMPRADOR, ESCOPO_FORNECEDOR, AutenticacaoIndisponivel,
+from .identidade import (ESCOPO_COMPRADOR, ESCOPOS_QUE_OFERTAM, AutenticacaoIndisponivel,
                          TokenInvalido, Usuario, decodificar)
 
 __all__ = ["Usuario", "decodificar_token", "usuario_atual", "exigir_comprador",
@@ -60,7 +60,9 @@ def exigir_comprador(usuario: Usuario = Depends(usuario_atual)) -> Usuario:
 
 
 def exigir_fornecedor(usuario: Usuario = Depends(usuario_atual)) -> Usuario:
-    """Dependência: além de autenticado, o escopo ativo precisa ser SUPPLIER (403 caso contrário)."""
-    if usuario.perfil != ESCOPO_FORNECEDOR:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Escopo SUPPLIER exigido")
+    """Dependência: além de autenticado, o escopo ativo precisa ser SUPPLIER ou TENANT_ADMIN, os que
+    cadastram oferta (403 caso contrário). TENANT_ADMIN vale para qualquer empresa, inclusive compradora."""
+    if usuario.perfil not in ESCOPOS_QUE_OFERTAM:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Escopo SUPPLIER ou TENANT_ADMIN exigido")
     return usuario
