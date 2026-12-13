@@ -36,7 +36,7 @@ entre oferta e demanda.
 | Serviço no ar com endpoint de saúde (`/saude`) | Pronto (esqueleto) |
 | Ambiente Docker (Postgres, Redpanda, serviço) | Esqueleto, valores provisórios |
 | API de demandas (criar, listar, consultar, cancelar) | Pronta e testada, com JWT RS256 do Identity (JWKS), paginação, erros RFC 7807, `/metrics` e `X-Correlation-Id` |
-| Consulta de demandas abertas para o fornecedor | Pronta: `GET /api/v1/demandas/abertas` e `/abertas/resumo`, só leitura, escopo `SUPPLIER` ou `TENANT_ADMIN`, sem expor comprador nem preço máximo |
+| Consulta de demandas abertas para quem oferta | Pronta: `GET /api/v1/demandas/abertas` e `/abertas/resumo`, só leitura, escopo `SUPPLIER` ou `TENANT_ADMIN`, sem expor comprador nem preço máximo |
 | Persistência em Postgres e publicação com outbox | Pronta: demanda e evento na mesma transação; publicador envia ao Kafka; réplicas compartilham o banco |
 | Consumo de `produto_cadastrado` / `produto_atualizado` | Pronto: evento marcado como processado; produto e unidade são validados direto em `public.produto` (esquema oficial do BDSD) |
 | Consumo de `produto_excluido` (cancela demandas do produto e recusa novas) | Pronto (Postgres e memória); tópico configurável por `TOPICO_PRODUTO_EXCLUIDO` |
