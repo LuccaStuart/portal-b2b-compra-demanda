@@ -2,7 +2,7 @@
 
 - O comprador (empresa) vem SEMPRE do token (`exigir_comprador`); `compradorId` no corpo dá 422.
 - Demanda de outro comprador responde 404, como se não existisse, para não revelar que existe.
-- `/abertas` e `/abertas/resumo` são só leitura, exigem SUPPLIER e cruzam empresas: têm saída própria,
+- `/abertas` e `/abertas/resumo` são só leitura, exigem SUPPLIER ou TENANT_ADMIN e cruzam empresas: têm saída própria,
   sem comprador, criador nem preço máximo, e também não ordenam por preço.
 - Erros saem em RFC 7807 (ver problemas.py).
 

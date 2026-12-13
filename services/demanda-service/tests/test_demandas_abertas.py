@@ -36,21 +36,39 @@ def test_sem_token_ou_token_invalido_401(c, rota):
     assert_problema(c.get(rota, headers={"Authorization": "Bearer nao-e-um-jwt"}), 401)
 
 
-@pytest.mark.parametrize("perfil", ["BUYER", "CARRIER", "TENANT_ADMIN"])
+@pytest.mark.parametrize("perfil", ["BUYER", "CARRIER", "PLATFORM_ADMIN"])
 @pytest.mark.parametrize("rota", [ABERTAS, f"{RESUMO}?produtoId=prod-1"])
 def test_outro_escopo_403(c, rota, perfil):
     p = assert_problema(c.get(rota, headers=auth(perfil=perfil)), 403)
-    assert p["detail"] == "Escopo SUPPLIER exigido"
+    assert p["detail"] == "Escopo SUPPLIER ou TENANT_ADMIN exigido"
 
 
-def test_fornecedor_nao_consulta_nem_cancela_pelo_id(c, arm):
+def test_administrador_da_empresa_tambem_consulta(c):
+    """TENANT_ADMIN cadastra oferta no fornecimentos-service (RN-01 deles): vê o mesmo que o fornecedor."""
+    criar(c, auth(empresa="emp-99"), precoMaximo=987.65)
+    admin = auth(empresa="emp-12", usuario="usr-admin", perfil="TENANT_ADMIN")
+    lista = c.get(ABERTAS, headers=admin)
+    resumo = c.get(RESUMO, params={"produtoId": "prod-1"}, headers=admin)
+    assert lista.status_code == resumo.status_code == 200
+    assert lista.json()["total"] == 1 and set(lista.json()["items"][0]) == CAMPOS
+    assert resumo.json()["totalDemandas"] == 1
+    for proibido in ("compradorId", "precoMaximo", "criadoPor", "emp-99", "987.65"):
+        assert proibido not in lista.text + resumo.text
+
+
+@pytest.mark.parametrize("perfil", ["SUPPLIER", "TENANT_ADMIN"])
+def test_quem_ve_as_abertas_nao_cria_consulta_nem_cancela(c, arm, perfil):
     """O demandaId que aparece em /abertas não abre as rotas do comprador."""
+    h = auth(empresa="emp-12", usuario="usr-x", perfil=perfil)  # mesma empresa da demanda, outro escopo
     d = criar(c)
-    [demanda_id] = ids(listar(c))
+    [demanda_id] = ids(c.get(ABERTAS, headers=h).json())
     assert demanda_id == d["demandaId"]
-    assert_problema(c.get(f"{URL}/{demanda_id}", headers=fornecedor()), 403)
-    assert_problema(c.delete(f"{URL}/{demanda_id}", headers=fornecedor()), 403)
-    assert arm.demandas[demanda_id].status.value == "ATIVA"
+    assert_problema(c.post(URL, json={"produtoId": "prod-1", "unidade": "L", "quantidade": 1,
+                                      "destino": {"cidade": "Goiânia", "uf": "GO"}}, headers=h), 403)
+    assert_problema(c.get(URL, headers=h), 403)
+    assert_problema(c.get(f"{URL}/{demanda_id}", headers=h), 403)
+    assert_problema(c.delete(f"{URL}/{demanda_id}", headers=h), 403)
+    assert len(arm.demandas) == 1 and arm.demandas[demanda_id].status.value == "ATIVA"
 
 
 # ---------- vazamento ----------

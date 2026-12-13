@@ -130,8 +130,8 @@ saúde e métricas.
 
 ### RF-07 · Demandas abertas para o fornecedor — `GET /api/v1/demandas/abertas`
 
-Consulta somente leitura para o fornecedor decidir o que ofertar. Exige token com
-`active_scope = SUPPLIER` e devolve as demandas `ATIVA` de **todas** as empresas.
+Consulta somente leitura para quem oferta decidir o que ofertar. Exige token com
+`active_scope = SUPPLIER` ou `TENANT_ADMIN` e devolve as demandas `ATIVA` de **todas** as empresas.
 
 `GET /api/v1/demandas/abertas`
 
@@ -148,6 +148,11 @@ Consulta somente leitura para o fornecedor decidir o que ofertar. Exige token co
 
 **Campos omitidos de propósito:** `compradorId`, `precoMaximo` e `criadoPor` (`empresaId`, `usuarioId`). O preço
 máximo é dado de negociação e a identidade do comprador não vai para o fornecedor.
+
+**Por que `TENANT_ADMIN`:** o administrador da empresa também cadastra oferta no `fornecimentos-service`
+(RN-01 do grupo de Fornecimento, pedido na issue davicalvarenga/Sistema-MicServ-SD#74). O token não diz se a
+empresa é fornecedora, então o administrador de uma empresa só compradora também vê as demandas abertas,
+sem comprador nem preço máximo. Decisão do grupo de Compra e Demanda.
 
 | # | Critério de aceite | Teste |
 |---|---|---|
@@ -182,8 +187,9 @@ máximo é dado de negociação e a identidade do comprador não vai para o forn
 | # | Critério de aceite | Teste |
 |---|---|---|
 | 1 | Sem token ou token inválido em `/abertas` e `/abertas/resumo`: **401** | `test_demandas_abertas.py::test_sem_token_ou_token_invalido_401` |
-| 2 | Escopo diferente de `SUPPLIER` (inclusive `BUYER`) nessas rotas: **403** | `test_demandas_abertas.py::test_outro_escopo_403` |
-| 3 | `SUPPLIER` continua sem acesso a `POST`, listagem, consulta por id e `DELETE`: **403** | `test_api.py::test_perfil_diferente_de_comprador_403`, `test_demandas_abertas.py::test_fornecedor_nao_consulta_nem_cancela_pelo_id` |
+| 2 | Escopo diferente de `SUPPLIER` e `TENANT_ADMIN` (inclusive `BUYER`) nessas rotas: **403** | `test_demandas_abertas.py::test_outro_escopo_403` |
+| 2b | `TENANT_ADMIN` vê o mesmo que o fornecedor, sem comprador, criador nem preço | `test_demandas_abertas.py::test_administrador_da_empresa_tambem_consulta` |
+| 3 | `SUPPLIER` e `TENANT_ADMIN` continuam sem acesso a `POST`, listagem, consulta por id e `DELETE`: **403** | `test_api.py::test_perfil_diferente_de_comprador_403`, `test_demandas_abertas.py::test_quem_ve_as_abertas_nao_cria_consulta_nem_cancela` |
 | 4 | O JSON não contém `compradorId`, `precoMaximo`, `criadoPor`, `empresaId` nem `usuarioId`, nem os valores deles | `test_demandas_abertas.py::test_nao_expoe_comprador_criador_nem_preco`, **[PG]** `test_armazenamento_pg.py::test_rotas_abertas_no_postgres_nao_vazam_comprador` |
 | 5 | `sort=precoMaximo` responde **422**: a ordem revelaria quem paga mais | `test_demandas_abertas.py::test_ordenar_por_preco_e_recusado` |
 
