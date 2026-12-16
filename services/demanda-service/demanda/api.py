@@ -53,21 +53,6 @@ def _ler_uf(v):
 Uf = Annotated[str, BeforeValidator(_ler_uf)]
 
 
-def _ler_produto_id(v):
-    # Issue #45: produtoId fora do formato UUID responde 422, como as demais rotas.
-    if not isinstance(v, str):
-        raise ValueError("produtoId deve ser texto")
-    v = v.strip()
-    try:
-        uuid.UUID(v)
-    except ValueError:
-        raise ValueError("produtoId deve ser um UUID")
-    return v
-
-
-ProdutoId = Annotated[str, BeforeValidator(_ler_produto_id)]
-
-
 # ---------- corpo da requisição ----------
 
 class _Entrada(BaseModel):
@@ -335,7 +320,7 @@ async def listar(page: int = Query(1, ge=1),
 # As rotas /abertas vêm antes de /{demanda_id}: senão "abertas" seria lido como um id.
 @router.get("/abertas", response_model=PaginaDemandasAbertas,
             dependencies=[Depends(exigir_fornecedor)])
-async def listar_abertas(produto_id: ProdutoId | None = Query(None, alias="produtoId"),
+async def listar_abertas(produto_id: str | None = Query(None, alias="produtoId", min_length=1, max_length=64),
                          uf: Uf | None = Query(None, description="Sigla da UF de destino"),
                          tipo: Tipo | None = Query(None),
                          page: int = Query(1, ge=1),
@@ -356,7 +341,7 @@ async def listar_abertas(produto_id: ProdutoId | None = Query(None, alias="produ
 
 @router.get("/abertas/resumo", response_model=ResumoDemandasAbertas,
             dependencies=[Depends(exigir_fornecedor)])
-async def resumir_abertas(produto_id: ProdutoId = Query(alias="produtoId"),
+async def resumir_abertas(produto_id: str = Query(alias="produtoId", min_length=1, max_length=64),
                           arm: ArmazenamentoMemoria = Depends(armazenamento)):
     """Total de demandas ATIVAS do produto e por UF. Sem demanda aberta: zeros, não 404."""
     return {"produtoId": produto_id, **arm.resumo_demandas_abertas(produto_id)}
