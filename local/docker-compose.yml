@@ -1,0 +1,50 @@
+﻿services:
+  pg-demo:
+    image: postgres:17
+    container_name: pg-demo
+    environment:
+      POSTGRES_USER: teste
+      POSTGRES_PASSWORD: teste
+      POSTGRES_DB: portal_b2b
+    ports:
+      - "5544:5432"
+    volumes:
+      - ./bdsd:/bdsd:ro
+      - ./init.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teste -d portal_b2b"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redpanda-demo:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    container_name: redpanda-demo
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://redpanda-demo:9092
+      - --smp=1
+      - --memory=1G
+      - --mode=dev-container
+    ports:
+      - "19092:9092"
+
+  demanda-demo:
+    image: demanda-service:local
+    container_name: demanda-demo
+    environment:
+      DATABASE_URL: "postgresql://teste:teste@pg-demo:5432/portal_b2b"
+      KAFKA_BOOTSTRAP: "redpanda-demo:9092"
+      KAFKA_SECURITY_PROTOCOL: "PLAINTEXT"
+      JWT_SECRET_KEY: "segredo-de-teste-com-pelo-menos-32-bytes!"
+      DEMANDA_PORT: "8104"
+    ports:
+      - "8104:8104"
+    depends_on:
+      pg-demo:
+        condition: service_healthy
+      redpanda-demo:
+        condition: service_started
+    restart: unless-stopped

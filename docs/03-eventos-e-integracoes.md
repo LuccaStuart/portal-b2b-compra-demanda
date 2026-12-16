@@ -18,7 +18,7 @@ Produtor: demanda-service. Chave: `demandaId`. Consumidor: Mercado.
 | destino | objeto | `{cidade, uf}`. A cidade tem de 1 a 255 caracteres; a UF é uma das 27 siglas, em maiúsculas. A Logística precisa do destino |
 | prazoDesejado | data e hora ou null | Até quando precisa receber |
 | tipo | texto | `UNICA` ou `RECORRENTE`. O valor `PONTUAL` não é usado |
-| frequencia | texto ou null | Para `RECORRENTE`: periodicidade (ex.: `SEMANAL`). Valores a definir |
+| frequencia | texto ou null | Para `RECORRENTE`: periodicidade. Valores: `DIARIA`, `SEMANAL`, `QUINZENAL`, `MENSAL` (ou `frequenciaSegundos` para recorrência em segundos) |
 | criadoPor | objeto | `{empresaId, usuarioId}` |
 | criadoEm | data e hora | Momento da criação |
 
